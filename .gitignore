@@ -1,0 +1,45 @@
+# ---------- 环境与密钥（绝不入库） ----------
+.env
+.env.*
+!.env.example
+data/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.db.*.bak
+.secret_key
+*.pem
+*.key
+
+# ---------- 依赖 ----------
+node_modules/
+**/node_modules/
+frontend/dist/
+.venv/
+venv/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*.egg-info/
+
+# ---------- 缓存与测试产物 ----------
+.pytest_cache/
+**/.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+*.log
+
+# ---------- 编辑器 / 系统 ----------
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+
+# ---------- 运行时数据（若在项目内生成） ----------
+uploads/
+exports/
+logs/
+models/

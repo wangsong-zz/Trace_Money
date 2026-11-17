@@ -1,0 +1,72 @@
+# ---------------------------------------------------------------------------
+# J900 / 低配主机专用镜像：**不构建前端**，直接使用仓库内已构建的 frontend/dist。
+# 相对根目录 Dockerfile 的差异：省掉 node 阶段（少拉一个 node:22-alpine、少跑 npm ci），
+# 单阶段构建可兼容 CentOS 7 自带的 Docker 1.13（不支持多阶段构建）。
+#
+# 构建上下文由 deploy/install-centos7.sh 组装：
+#   <ctx>/Dockerfile      <- 本文件
+#   <ctx>/requirements.txt
+#   <ctx>/app/            <- backend/app
+#   <ctx>/static/         <- frontend/dist
+# ---------------------------------------------------------------------------
+FROM python:3.12-slim
+
+# ENABLE_OCR=1 时把可选 OCR 依赖固化进镜像；默认 0 保持轻量（截图走手工录入降级）
+ARG ENABLE_OCR=0
+# 国内网络可传镜像源，例如 https://pypi.tuna.tsinghua.edu.cn/simple
+ARG PIP_INDEX_URL=""
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    DATA_DIR=/app/data \
+    STATIC_DIR=/app/static \
+    TZ=Asia/Shanghai
+
+WORKDIR /app
+
+# 仅 OCR 模式才需要 apt（tesseract 二进制 + 运行时库）。
+# 普通模式直接复用 Debian slim 自带的 /usr/share/zoneinfo，跳过 apt-get，
+# 避免在受限网络（如国内访问 deb.debian.org 很慢）下构建失败。
+RUN if [ "$ENABLE_OCR" = "1" ]; then \
+         apt-get update \
+         && apt-get install -y --no-install-recommends \
+              tesseract-ocr tesseract-ocr-chi-sim libgl1 libglib2.0-0 \
+         && rm -rf /var/lib/apt/lists/*; \
+    else \
+         echo "ENABLE_OCR=0: 使用基础镜像自带时区数据，跳过 apt-get"; \
+    fi
+
+COPY requirements.txt /app/requirements.txt
+RUN if [ -n "$PIP_INDEX_URL" ]; then \
+        pip install --no-cache-dir -i "$PIP_INDEX_URL" -r /app/requirements.txt; \
+    else \
+        pip install --no-cache-dir -r /app/requirements.txt; \
+    fi
+
+# OCR 依赖单独处理：ENABLE_OCR=1 时 requirements-ocr.txt 已由安装脚本放入上下文
+COPY requirements-ocr.txt /app/requirements-ocr.txt
+RUN if [ "$ENABLE_OCR" = "1" ]; then \
+        if [ -n "$PIP_INDEX_URL" ]; then \
+            pip install --no-cache-dir -i "$PIP_INDEX_URL" -r /app/requirements-ocr.txt; \
+        else \
+            pip install --no-cache-dir -r /app/requirements-ocr.txt; \
+        fi; \
+    else \
+        echo "ENABLE_OCR=0: skip optional OCR extras (screenshots fall back to manual entry)"; \
+    fi
+
+COPY app /app/app
+COPY static /app/static
+
+RUN useradd --create-home --uid 10001 appuser \
+    && mkdir -p /app/data/uploads /app/data/exports /app/data/logs /app/data/models \
+    && chown -R appuser:appuser /app/data /app
+
+USER appuser
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).read()"
+
+CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

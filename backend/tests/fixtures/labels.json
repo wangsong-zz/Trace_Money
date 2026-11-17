@@ -1,0 +1,725 @@
+{
+  "generated_by": "make_fixtures.py",
+  "note": "全部为脱敏合成数据，禁止替换为真实账单；金额为整数分，时间为 Asia/Shanghai",
+  "files": {
+    "wechat.csv": {
+      "source": "wechat",
+      "encoding": "gbk",
+      "rows": [
+        {
+          "occurred_date": "2025-12-01",
+          "amount_cent": 3800,
+          "direction": "expense",
+          "category": "餐饮",
+          "merchant": "示例餐饮店",
+          "title": "午餐",
+          "raw_serial_no": "WX202512010001",
+          "payment_method": "招商银行(1234)",
+          "original_direction": "支出"
+        },
+        {
+          "occurred_date": "2025-12-02",
+          "amount_cent": 650,
+          "direction": "expense",
+          "category": "购物",
+          "merchant": "示例便利店",
+          "title": "饮料",
+          "raw_serial_no": "WX202512020002",
+          "payment_method": "零钱",
+          "original_direction": "支出"
+        },
+        {
+          "occurred_date": "2025-12-03",
+          "amount_cent": 2500,
+          "direction": "income",
+          "category": "退款",
+          "merchant": "示例电商",
+          "title": "退货退款",
+          "raw_serial_no": "WX202512030003",
+          "payment_method": "零钱",
+          "original_direction": "收入"
+        },
+        {
+          "occurred_date": "2025-12-04",
+          "amount_cent": 10000,
+          "direction": "neutral",
+          "category": "转账",
+          "merchant": "示例好友",
+          "title": "转账",
+          "raw_serial_no": "WX202512040004",
+          "payment_method": "零钱",
+          "original_direction": "不计收支"
+        },
+        {
+          "occurred_date": "2025-12-05",
+          "amount_cent": 50000,
+          "direction": "neutral",
+          "category": "还款",
+          "merchant": "招商银行",
+          "title": "信用卡还款",
+          "raw_serial_no": "WX202512050005",
+          "payment_method": "招商银行(1234)",
+          "original_direction": "不计收支"
+        },
+        {
+          "occurred_date": "2025-12-06",
+          "amount_cent": 123456,
+          "direction": "expense",
+          "category": "购物",
+          "merchant": "示例超市",
+          "title": "日用品",
+          "raw_serial_no": "WX202512060006",
+          "payment_method": "招商银行(1234)",
+          "original_direction": "支出"
+        },
+        {
+          "occurred_date": "2025-12-07",
+          "amount_cent": 5000,
+          "direction": "neutral",
+          "category": "转账",
+          "merchant": "示例同事",
+          "title": "AA收款",
+          "raw_serial_no": "WX202512070007",
+          "payment_method": "零钱",
+          "original_direction": "收入"
+        },
+        {
+          "occurred_date": "2025-12-08",
+          "amount_cent": 1200,
+          "direction": "income",
+          "category": "退款",
+          "merchant": "示例网店",
+          "title": "部分退款",
+          "raw_serial_no": "WX202512080008",
+          "payment_method": "零钱",
+          "original_direction": "支出"
+        }
+      ]
+    },
+    "alipay.csv": {
+      "source": "alipay",
+      "encoding": "utf-8-sig",
+      "rows": [
+        {
+          "occurred_date": "2025-12-01",
+          "amount_cent": 3800,
+          "direction": "expense",
+          "category": "餐饮",
+          "merchant": "示例餐饮店",
+          "title": "午餐",
+          "raw_serial_no": "ALI202512010001",
+          "payment_method": "招商银行信用卡(1234)",
+          "original_direction": "支出"
+        },
+        {
+          "occurred_date": "2025-12-02",
+          "amount_cent": 400,
+          "direction": "expense",
+          "category": "交通",
+          "merchant": "示例地铁",
+          "title": "地铁票",
+          "raw_serial_no": "ALI202512020002",
+          "payment_method": "网银支付",
+          "original_direction": "支出"
+        },
+        {
+          "occurred_date": "2025-12-03",
+          "amount_cent": 2500,
+          "direction": "income",
+          "category": "退款",
+          "merchant": "示例电商",
+          "title": "退货退款",
+          "raw_serial_no": "ALI202512030003",
+          "payment_method": "网银支付",
+          "original_direction": "收入"
+        },
+        {
+          "occurred_date": "2025-12-04",
+          "amount_cent": 30000,
+          "direction": "neutral",
+          "category": "还款",
+          "merchant": "花呗",
+          "title": "花呗还款",
+          "raw_serial_no": "ALI202512040004",
+          "payment_method": "网银支付",
+          "original_direction": "不计收支"
+        },
+        {
+          "occurred_date": "2025-12-05",
+          "amount_cent": 8000,
+          "direction": "neutral",
+          "category": "转账",
+          "merchant": "示例好友",
+          "title": "转账",
+          "raw_serial_no": "ALI202512050005",
+          "payment_method": "网银支付",
+          "original_direction": "不计收支"
+        },
+        {
+          "occurred_date": "2025-12-06",
+          "amount_cent": 8880,
+          "direction": "expense",
+          "category": "购物",
+          "merchant": "示例超市",
+          "title": "日用品",
+          "raw_serial_no": "ALI202512060006",
+          "payment_method": "招商银行信用卡(1234)",
+          "original_direction": "支出"
+        },
+        {
+          "occurred_date": "2025-12-07",
+          "amount_cent": 800000,
+          "direction": "income",
+          "category": "收入",
+          "merchant": "示例公司",
+          "title": "工资",
+          "raw_serial_no": "ALI202512070007",
+          "payment_method": "网银支付",
+          "original_direction": "收入"
+        },
+        {
+          "occurred_date": "2025-12-08",
+          "amount_cent": 4200,
+          "direction": "expense",
+          "category": "教育",
+          "merchant": "示例书店",
+          "title": "图书",
+          "raw_serial_no": "ALI202512080008",
+          "payment_method": "网银支付",
+          "original_direction": "支出"
+        }
+      ]
+    },
+    "alipay.xlsx": {
+      "source": "alipay",
+      "encoding": "xlsx",
+      "rows": [
+        {
+          "occurred_date": "2025-12-01",
+          "amount_cent": 3800,
+          "direction": "expense",
+          "category": "餐饮",
+          "merchant": "示例餐饮店",
+          "title": "午餐",
+          "raw_serial_no": "ALIX202512010001",
+          "payment_method": "招商银行信用卡(1234)",
+          "original_direction": "支出"
+        },
+        {
+          "occurred_date": "2025-12-02",
+          "amount_cent": 400,
+          "direction": "expense",
+          "category": "交通",
+          "merchant": "示例地铁",
+          "title": "地铁票",
+          "raw_serial_no": "ALIX202512020002",
+          "payment_method": "网银支付",
+          "original_direction": "支出"
+        },
+        {
+          "occurred_date": "2025-12-03",
+          "amount_cent": 2500,
+          "direction": "income",
+          "category": "退款",
+          "merchant": "示例电商",
+          "title": "退货退款",
+          "raw_serial_no": "ALIX202512030003",
+          "payment_method": "网银支付",
+          "original_direction": "收入"
+        },
+        {
+          "occurred_date": "2025-12-04",
+          "amount_cent": 30000,
+          "direction": "neutral",
+          "category": "还款",
+          "merchant": "花呗",
+          "title": "花呗还款",
+          "raw_serial_no": "ALIX202512040004",
+          "payment_method": "网银支付",
+          "original_direction": "不计收支"
+        },
+        {
+          "occurred_date": "2025-12-05",
+          "amount_cent": 8000,
+          "direction": "neutral",
+          "category": "转账",
+          "merchant": "示例好友",
+          "title": "转账",
+          "raw_serial_no": "ALIX202512050005",
+          "payment_method": "网银支付",
+          "original_direction": "不计收支"
+        },
+        {
+          "occurred_date": "2025-12-06",
+          "amount_cent": 8880,
+          "direction": "expense",
+          "category": "购物",
+          "merchant": "示例超市",
+          "title": "日用品",
+          "raw_serial_no": "ALIX202512060006",
+          "payment_method": "招商银行信用卡(1234)",
+          "original_direction": "支出"
+        },
+        {
+          "occurred_date": "2025-12-07",
+          "amount_cent": 800000,
+          "direction": "income",
+          "category": "收入",
+          "merchant": "示例公司",
+          "title": "工资",
+          "raw_serial_no": "ALIX202512070007",
+          "payment_method": "网银支付",
+          "original_direction": "收入"
+        },
+        {
+          "occurred_date": "2025-12-08",
+          "amount_cent": 4200,
+          "direction": "expense",
+          "category": "教育",
+          "merchant": "示例书店",
+          "title": "图书",
+          "raw_serial_no": "ALIX202512080008",
+          "payment_method": "网银支付",
+          "original_direction": "支出"
+        }
+      ]
+    },
+    "cmb.csv": {
+      "source": "cmb",
+      "encoding": "gbk",
+      "rows": [
+        {
+          "occurred_date": "2025-12-01",
+          "amount_cent": 3800,
+          "direction": "expense",
+          "category": "餐饮",
+          "merchant": "示例餐饮店 消费",
+          "title": "示例餐饮店 消费",
+          "raw_serial_no": null,
+          "payment_method": "1234",
+          "original_direction": ""
+        },
+        {
+          "occurred_date": "2025-12-03",
+          "amount_cent": 12550,
+          "direction": "expense",
+          "category": "购物",
+          "merchant": "示例超市 消费",
+          "title": "示例超市 消费",
+          "raw_serial_no": null,
+          "payment_method": "1234",
+          "original_direction": ""
+        },
+        {
+          "occurred_date": "2025-12-06",
+          "amount_cent": 50000,
+          "direction": "neutral",
+          "category": "还款",
+          "merchant": "自动还款",
+          "title": "自动还款",
+          "raw_serial_no": null,
+          "payment_method": "1234",
+          "original_direction": ""
+        },
+        {
+          "occurred_date": "2025-12-08",
+          "amount_cent": 2500,
+          "direction": "income",
+          "category": "退款",
+          "merchant": "示例电商 退款",
+          "title": "示例电商 退款",
+          "raw_serial_no": null,
+          "payment_method": "1234",
+          "original_direction": ""
+        },
+        {
+          "occurred_date": "2025-12-10",
+          "amount_cent": 600,
+          "direction": "expense",
+          "category": "交通",
+          "merchant": "示例地铁 出行",
+          "title": "示例地铁 出行",
+          "raw_serial_no": null,
+          "payment_method": "1234",
+          "original_direction": ""
+        },
+        {
+          "occurred_date": "2025-12-11",
+          "amount_cent": 250,
+          "direction": "income",
+          "category": "收入",
+          "merchant": "利息收入",
+          "title": "利息收入",
+          "raw_serial_no": null,
+          "payment_method": "1234",
+          "original_direction": ""
+        }
+      ]
+    },
+    "cmb.xlsx": {
+      "source": "cmb",
+      "encoding": "xlsx",
+      "rows": [
+        {
+          "occurred_date": "2025-12-01",
+          "amount_cent": 3800,
+          "direction": "expense",
+          "category": "餐饮",
+          "merchant": "示例餐饮店 消费",
+          "title": "示例餐饮店 消费",
+          "raw_serial_no": null,
+          "payment_method": "1234",
+          "original_direction": ""
+        },
+        {
+          "occurred_date": "2025-12-03",
+          "amount_cent": 12550,
+          "direction": "expense",
+          "category": "购物",
+          "merchant": "示例超市 消费",
+          "title": "示例超市 消费",
+          "raw_serial_no": null,
+          "payment_method": "1234",
+          "original_direction": ""
+        },
+        {
+          "occurred_date": "2025-12-06",
+          "amount_cent": 50000,
+          "direction": "neutral",
+          "category": "还款",
+          "merchant": "自动还款",
+          "title": "自动还款",
+          "raw_serial_no": null,
+          "payment_method": "1234",
+          "original_direction": ""
+        },
+        {
+          "occurred_date": "2025-12-08",
+          "amount_cent": 2500,
+          "direction": "income",
+          "category": "退款",
+          "merchant": "示例电商 退款",
+          "title": "示例电商 退款",
+          "raw_serial_no": null,
+          "payment_method": "1234",
+          "original_direction": ""
+        },
+        {
+          "occurred_date": "2025-12-10",
+          "amount_cent": 600,
+          "direction": "expense",
+          "category": "交通",
+          "merchant": "示例地铁 出行",
+          "title": "示例地铁 出行",
+          "raw_serial_no": null,
+          "payment_method": "1234",
+          "original_direction": ""
+        },
+        {
+          "occurred_date": "2025-12-11",
+          "amount_cent": 250,
+          "direction": "income",
+          "category": "收入",
+          "merchant": "利息收入",
+          "title": "利息收入",
+          "raw_serial_no": null,
+          "payment_method": "1234",
+          "original_direction": ""
+        }
+      ]
+    },
+    "cmb.pdf": {
+      "source": "cmb",
+      "encoding": "pdf",
+      "password": "",
+      "note": "内置最小 PDF 生成器写出的中文文本表格，pdfplumber.extract_tables() 可提取",
+      "rows": [
+        {
+          "occurred_date": "2025-12-01",
+          "amount_cent": 3800,
+          "direction": "expense",
+          "category": "餐饮",
+          "merchant": "示例餐饮店 消费",
+          "title": "示例餐饮店 消费",
+          "raw_serial_no": null,
+          "payment_method": "1234",
+          "original_direction": ""
+        },
+        {
+          "occurred_date": "2025-12-03",
+          "amount_cent": 12550,
+          "direction": "expense",
+          "category": "购物",
+          "merchant": "示例超市 消费",
+          "title": "示例超市 消费",
+          "raw_serial_no": null,
+          "payment_method": "1234",
+          "original_direction": ""
+        },
+        {
+          "occurred_date": "2025-12-06",
+          "amount_cent": 50000,
+          "direction": "neutral",
+          "category": "还款",
+          "merchant": "自动还款",
+          "title": "自动还款",
+          "raw_serial_no": null,
+          "payment_method": "1234",
+          "original_direction": ""
+        },
+        {
+          "occurred_date": "2025-12-08",
+          "amount_cent": 2500,
+          "direction": "income",
+          "category": "退款",
+          "merchant": "示例电商 退款",
+          "title": "示例电商 退款",
+          "raw_serial_no": null,
+          "payment_method": "1234",
+          "original_direction": ""
+        },
+        {
+          "occurred_date": "2025-12-10",
+          "amount_cent": 600,
+          "direction": "expense",
+          "category": "交通",
+          "merchant": "示例地铁 出行",
+          "title": "示例地铁 出行",
+          "raw_serial_no": null,
+          "payment_method": "1234",
+          "original_direction": ""
+        },
+        {
+          "occurred_date": "2025-12-11",
+          "amount_cent": 250,
+          "direction": "income",
+          "category": "收入",
+          "merchant": "利息收入",
+          "title": "利息收入",
+          "raw_serial_no": null,
+          "payment_method": "1234",
+          "original_direction": ""
+        }
+      ]
+    },
+    "wechat_screenshot.png": {
+      "source": "wechat",
+      "encoding": "png",
+      "size": [
+        640,
+        420
+      ],
+      "note": "合成截图，仅用于 OCR 上传 / 降级路径验证，不含真实账单",
+      "sample_lines": [
+        "2025-12-01 08:30 示例餐饮店 午餐 -38.00",
+        "2025-12-02 12:15 示例便利店 饮料 -6.50",
+        "2025-12-03 19:00 示例电商 退款 +25.00"
+      ]
+    },
+    "encrypted_bills.zip": {
+      "source": "alipay",
+      "encoding": "zipcrypto",
+      "password": "demo-zip-2025",
+      "members": [
+        "alipay_bill.csv"
+      ],
+      "note": "传统 PKZIP ZipCrypto 加密，标准库 zipfile 可用密码解密；无第三方依赖",
+      "rows": [
+        {
+          "occurred_date": "2025-12-01",
+          "amount_cent": 3800,
+          "direction": "expense",
+          "category": "餐饮",
+          "merchant": "示例餐饮店",
+          "title": "午餐",
+          "raw_serial_no": "ALI202512010001",
+          "payment_method": "招商银行信用卡(1234)",
+          "original_direction": "支出"
+        },
+        {
+          "occurred_date": "2025-12-02",
+          "amount_cent": 400,
+          "direction": "expense",
+          "category": "交通",
+          "merchant": "示例地铁",
+          "title": "地铁票",
+          "raw_serial_no": "ALI202512020002",
+          "payment_method": "网银支付",
+          "original_direction": "支出"
+        },
+        {
+          "occurred_date": "2025-12-03",
+          "amount_cent": 2500,
+          "direction": "income",
+          "category": "退款",
+          "merchant": "示例电商",
+          "title": "退货退款",
+          "raw_serial_no": "ALI202512030003",
+          "payment_method": "网银支付",
+          "original_direction": "收入"
+        },
+        {
+          "occurred_date": "2025-12-04",
+          "amount_cent": 30000,
+          "direction": "neutral",
+          "category": "还款",
+          "merchant": "花呗",
+          "title": "花呗还款",
+          "raw_serial_no": "ALI202512040004",
+          "payment_method": "网银支付",
+          "original_direction": "不计收支"
+        },
+        {
+          "occurred_date": "2025-12-05",
+          "amount_cent": 8000,
+          "direction": "neutral",
+          "category": "转账",
+          "merchant": "示例好友",
+          "title": "转账",
+          "raw_serial_no": "ALI202512050005",
+          "payment_method": "网银支付",
+          "original_direction": "不计收支"
+        },
+        {
+          "occurred_date": "2025-12-06",
+          "amount_cent": 8880,
+          "direction": "expense",
+          "category": "购物",
+          "merchant": "示例超市",
+          "title": "日用品",
+          "raw_serial_no": "ALI202512060006",
+          "payment_method": "招商银行信用卡(1234)",
+          "original_direction": "支出"
+        },
+        {
+          "occurred_date": "2025-12-07",
+          "amount_cent": 800000,
+          "direction": "income",
+          "category": "收入",
+          "merchant": "示例公司",
+          "title": "工资",
+          "raw_serial_no": "ALI202512070007",
+          "payment_method": "网银支付",
+          "original_direction": "收入"
+        },
+        {
+          "occurred_date": "2025-12-08",
+          "amount_cent": 4200,
+          "direction": "expense",
+          "category": "教育",
+          "merchant": "示例书店",
+          "title": "图书",
+          "raw_serial_no": "ALI202512080008",
+          "payment_method": "网银支付",
+          "original_direction": "支出"
+        }
+      ]
+    },
+    "boc_statement.pdf": {
+      "source": "boc",
+      "encoding": "pdf",
+      "password": "",
+      "note": "多页中行流水：每页重复表头、日期与时间分列、---- 占位符、单元格内换行；分类由关键词/方向口径决定，不在标注里固定",
+      "rows": [
+        {
+          "occurred_date": "2026-11-13",
+          "amount_cent": 160,
+          "direction": "expense",
+          "merchant": "支付宝-用户A",
+          "title": "支付宝-用户A"
+        },
+        {
+          "occurred_date": "2026-11-09",
+          "amount_cent": 6000,
+          "direction": "expense",
+          "merchant": "财付通-示例科技股份有限公司",
+          "title": "财付通-示例科技股份有限公司"
+        },
+        {
+          "occurred_date": "2026-09-20",
+          "amount_cent": 674816,
+          "direction": "income",
+          "merchant": "示例付款方",
+          "title": "示例付款方"
+        },
+        {
+          "occurred_date": "2026-09-20",
+          "amount_cent": 660000,
+          "direction": "expense",
+          "merchant": "示例收款方",
+          "title": "示例收款方"
+        },
+        {
+          "occurred_date": "2026-10-21",
+          "amount_cent": 400000,
+          "direction": "neutral",
+          "merchant": "示例用户",
+          "title": "本人账户互转"
+        },
+        {
+          "occurred_date": "2026-10-24",
+          "amount_cent": 220,
+          "direction": "neutral",
+          "merchant": "支付宝",
+          "title": "支付宝"
+        },
+        {
+          "occurred_date": "2026-09-18",
+          "amount_cent": 3000,
+          "direction": "expense",
+          "merchant": "财付通-示例商户丙",
+          "title": "财付通-示例商户丙"
+        },
+        {
+          "occurred_date": "2026-09-17",
+          "amount_cent": 3000,
+          "direction": "income",
+          "merchant": "财付通-示例商户丙",
+          "title": "财付通-示例商户丙"
+        },
+        {
+          "occurred_date": "2026-09-16",
+          "amount_cent": 128000,
+          "direction": "expense",
+          "merchant": "示例服务商",
+          "title": "示例服务商"
+        },
+        {
+          "occurred_date": "2026-09-15",
+          "amount_cent": 880,
+          "direction": "expense",
+          "merchant": "支付宝-示例地铁",
+          "title": "支付宝-示例地铁"
+        },
+        {
+          "occurred_date": "2026-09-14",
+          "amount_cent": 250,
+          "direction": "income",
+          "merchant": "中国银行",
+          "title": "中国银行"
+        },
+        {
+          "occurred_date": "2026-09-10",
+          "amount_cent": 674817,
+          "direction": "income",
+          "merchant": "深圳示例科技有限公司",
+          "title": "工资"
+        },
+        {
+          "occurred_date": "2026-09-09",
+          "amount_cent": 179064,
+          "direction": "neutral",
+          "merchant": "（特约）掌上生活还款",
+          "title": "（特约）掌上生活还款"
+        },
+        {
+          "occurred_date": "2026-09-08",
+          "amount_cent": 134056,
+          "direction": "income",
+          "merchant": "示例本人",
+          "title": "支付宝余额提现"
+        }
+      ]
+    }
+  }
+}

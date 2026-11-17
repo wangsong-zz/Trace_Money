@@ -1,0 +1,16 @@
+.git
+.gitignore
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+**/.pytest_cache/
+**/node_modules/
+frontend/dist/
+backend/tests/
+data/
+*.db
+*.db-wal
+*.db-shm
+.env
+docs/
+README.md

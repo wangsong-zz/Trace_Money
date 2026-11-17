@@ -1,0 +1,14 @@
+[Unit]
+Description=Ensure bill-analyzer container is running (boot-time self-heal)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/bill-analyzer-ensure.sh
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target
