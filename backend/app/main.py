@@ -31,7 +31,7 @@ DEGRADED_HTML: str = """<!doctype html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>bill-analyzer · 前端未构建</title>
+  <title>Trace_Money · 前端未构建</title>
   <style>
     body { margin: 0; font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
            background: #f6f7f9; color: #1f2937; }
@@ -152,7 +152,7 @@ def _optional_capabilities() -> tuple[bool, bool]:
 def create_app() -> FastAPI:
     """创建并配置 FastAPI 应用。"""
     application = FastAPI(
-        title="bill-analyzer",
+        title="Trace_Money",
         description="个人账单汇聚、去重与统计分析（本地优先 / 零云上传）",
         version=__version__,
         lifespan=lifespan,

@@ -1,4 +1,4 @@
-# bill-analyzer 后端核心依赖（Python 3.12 / 3.13 均可）
+# Trace_Money 后端核心依赖（Python 3.12 / 3.13 均可）
 fastapi>=0.115,<0.116
 uvicorn[standard]>=0.34,<0.35
 pydantic>=2.10,<3
