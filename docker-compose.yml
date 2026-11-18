@@ -1,4 +1,16 @@
 services:
+  # 一次性初始化：把宿主机 data/ 属主对齐到容器内 appuser(UID 10001)。
+  # bind mount 会用宿主机目录覆盖镜像内的 /app/data，镜像里的 chown 对它无效，
+  # 故先以 root 跑本容器修正权限，主服务待其成功后再启动。
+  data-init:
+    image: alpine:3.20
+    container_name: bill-analyzer-data-init
+    user: root
+    volumes:
+      - ./data:/app/data
+    command: sh -c "mkdir -p /app/data && chown -R 10001:10001 /app/data"
+    restart: "no"
+
   bill-analyzer:
     build:
       context: .
@@ -7,6 +19,9 @@ services:
         ENABLE_OCR: ${BILL_ANALYZER_ENABLE_OCR:-0}
     image: bill-analyzer:local
     container_name: bill-analyzer
+    depends_on:
+      data-init:
+        condition: service_completed_successfully
     ports:
       - "8000:8000"
     volumes:

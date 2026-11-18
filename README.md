@@ -15,6 +15,8 @@
 
 模式 B/C/D 首次运行请先在 `backend/` 下执行 `python -m pip install -r requirements.txt`（可选 OCR：`python -m pip install -r requirements-ocr.txt`）。
 
+> **模式 A 数据目录权限**：`docker-compose.yml` 会把宿主机 `./data` 挂载到容器 `/app/data`，并以一次性 `data-init` 容器自动把该目录属主改为容器内 `appuser`（UID 10001），无需手动 chown。若跳过 compose、改用 `docker run` 或旧版部署脚本直接启动，需先执行 `mkdir -p data && chown -R 10001:10001 data`，否则应用会因无法写库而反复重启、8000 端口不监听。
+
 ## 2. 常用命令
 
 ```bash
@@ -59,6 +61,7 @@ npm run dev            # 模式 C
 
 1. 将整个项目目录拷到 J900（x86，≤4GB 内存），确认已安装 Docker 与 Docker Compose 插件。
 2. `cp .env.example .env`；如需局域网访问，设置 `BILL_ANALYZER_ACCESS_TOKEN` 为一个随机长口令。
+   > `data/` 属主由 `data-init` 容器在启动时自动对齐（UID 10001）。若手动改过目录属主导致启动失败，执行 `chown -R 10001:10001 data/` 后 `docker compose up -d` 即可恢复。
 3. `docker compose up -d --build`；首次构建会安装前端依赖并产出 `dist/`。
    > 提示：镜像默认**不含 OCR 引擎**，截图会走手工录入降级（设计内的保守策略，功能不残缺）；如需截图识别，请按第 9 章「在 J900（Docker）上持久启用 OCR」启用。
 4. `curl http://127.0.0.1:8000/api/health` 应返回 200；浏览器打开 `http://<J900-IP>:8000`。

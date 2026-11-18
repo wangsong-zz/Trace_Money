@@ -116,7 +116,9 @@ else
   ok "沿用已有 .env"
 fi
 # 数据目录需与容器内 uid 10001 对齐，否则无法写库
-chown -R 10001:10001 "$APP_DIR/data" 2>/dev/null || warn "data 目录 chown 失败（若启用了 SELinux 可能需要额外上下文）"
+if ! chown -R 10001:10001 "$APP_DIR/data"; then
+  die "data 目录 chown 失败：容器内 appuser(UID 10001) 需要写权限，否则应用会反复重启。请检查 SELinux 上下文或文件系统挂载选项。"
+fi
 
 # ---------------------------------------------------------------------------
 log "4/8 组装构建上下文（复用已构建的前端 dist，不跑 npm）"
