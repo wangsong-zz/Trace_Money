@@ -15,7 +15,7 @@
 
 模式 B/C/D 首次运行请先在 `backend/` 下执行 `python -m pip install -r requirements.txt`（可选 OCR：`python -m pip install -r requirements-ocr.txt`）。
 
-> **模式 A 数据目录权限**：`docker-compose.yml` 会把宿主机 `./data` 挂载到容器 `/app/data`，并以一次性 `data-init` 容器自动把该目录属主改为容器内 `appuser`（UID 10001），无需手动 chown。若跳过 compose、改用 `docker run` 或旧版部署脚本直接启动，需先执行 `mkdir -p data && chown -R 10001:10001 data`，否则应用会因无法写库而反复重启、8000 端口不监听。
+> **模式 A 数据目录权限**：`docker-compose.yml` 会把宿主机 `./data` 挂载到容器 `/app/data`，并以一次性 `data-init` 容器自动把该目录属主改为容器内 `appuser`（UID 10001），无需手动 chown；该容器复用应用镜像 `bill-analyzer:local`，不额外拉取第三方镜像。若跳过 compose、改用 `docker run` 或旧版部署脚本直接启动，需先执行 `mkdir -p data && chown -R 10001:10001 data`，否则应用会因无法写库而反复重启、8000 端口不监听。
 
 ## 2. 常用命令
 

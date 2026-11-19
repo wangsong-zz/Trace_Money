@@ -3,12 +3,19 @@ services:
   # bind mount 会用宿主机目录覆盖镜像内的 /app/data，镜像里的 chown 对它无效，
   # 故先以 root 跑本容器修正权限，主服务待其成功后再启动。
   data-init:
-    image: alpine:3.20
+    # 复用应用镜像，避免额外拉取第三方 alpine 镜像（弱网环境少一个拉取点）
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        ENABLE_OCR: ${BILL_ANALYZER_ENABLE_OCR:-0}
+    image: bill-analyzer:local
     container_name: bill-analyzer-data-init
     user: root
     volumes:
       - ./data:/app/data
-    command: sh -c "mkdir -p /app/data && chown -R 10001:10001 /app/data"
+    entrypoint: ["/bin/sh", "-c"]
+    command: "mkdir -p /app/data && chown -R 10001:10001 /app/data"
     restart: "no"
 
   bill-analyzer:
