@@ -4,18 +4,64 @@
 
 > 硬约束：合并绝不物理删除原始行；原始行、归一化交易、合并视图分层存储；自动合并只改组状态与成员角色并写审计，交易行零写入、可一键撤销。
 
+## 0. 一键安装（新服务器从这里开始）
+
+**一条命令装完**（Linux x86_64，需 root；已安装 Docker 即可，未装见下文「组件安装」）：
+
+```bash
+git clone https://github.com/wangsong-zz/Trace_Money.git && cd Trace_Money && sudo bash install.sh
+```
+
+脚本会自动完成：检查环境 → 校验前端产物 → 生成 `.env`（随机访问口令）→ 对齐 `data/` 权限 → 构建镜像 → 启动容器 → 健康检查 → 打印访问地址与口令。**幂等可重复执行**，只创建/替换 `bill-analyzer` 容器与镜像，不碰机器上其它服务。
+
+**已经下载过源码包（无 git）**：解压后进入目录，直接 `sudo bash install.sh`。
+
+常见可调项（都可选，直接加在命令前）：
+
+```bash
+PORT=8100 bash install.sh                          # 换端口，默认 8000
+PIP_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple bash install.sh   # pip 走国内源
+BASE_IMAGE=docker.m.daocloud.io/library/python:3.12-slim bash install.sh  # 基础镜像走加速站
+ENABLE_OCR=1 bash install.sh                       # 需要截图识别时内置 OCR 引擎
+INSTALL_DOCKER=1 bash install.sh                   # 没装 Docker 且网络可达时尝试自动装
+```
+
+> **为什么这次能一条命令装完**：`frontend/dist/`（已构建好的前端）已随仓库提供，安装时**不需要 node/npm、不需要现场构建前端**；发布镜像 `Dockerfile.release` 是单阶段，只拉 `python:3.12-slim` 一个基础镜像，不拉 `node:22-alpine`、也不拉 `dockerfile:1` 构建器镜像。三种网络环境的对策见第 6 章。
+
+### 组件安装（尚未装 Docker 时）
+
+脚本检测到没有 `docker` 会打印对应系统的安装命令；也可手动先装：
+
+```bash
+# CentOS / RHEL / Rocky / AlmaLinux
+sudo yum install -y yum-utils
+sudo yum-config-manager --add-repo https://download.docker.com/linux/centos/docker-ce.repo
+sudo yum install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+sudo systemctl enable --now docker
+
+# Ubuntu / Debian
+sudo apt-get update
+sudo apt-get install -y docker.io docker-compose-plugin
+sudo systemctl enable --now docker
+```
+
+国内拉不到官方安装源时，可用加速安装脚本：`bash <(curl -fsSL https://get.daocloud.io/docker)`。
+
 ## 1. 四种运行模式
 
 | 模式 | 场景 | 启动命令 | 访问地址 |
 | --- | --- | --- | --- |
-| **A · Docker Compose（推荐，J900 部署）** | 生产/小主机一键部署 | `cp .env.example .env && docker compose up -d --build` | `http://<主机IP>:8000` |
+| **A · 一键脚本（推荐，新服务器）** | 生产/小主机部署，一条命令 | `sudo bash install.sh` | `http://<主机IP>:8000` |
+| **A2 · Docker Compose（已有 compose 环境）** | 习惯 compose 管理 | `cp .env.example .env && docker compose up -d --build` | `http://<主机IP>:8000` |
 | **B · Python 本地直跑（已构建前端）** | 无 Docker、单进程托管全部页面 | `cd frontend && npm install && npm run build && cd ..` 然后 `cd backend && python -m uvicorn app.main:app --host 127.0.0.1 --port 8000` | `http://127.0.0.1:8000` |
 | **C · 前后端分离开发** | 改前端时热更新 | 终端1：`cd backend && python -m uvicorn app.main:app --reload --port 8000`；终端2：`cd frontend && npm run dev` | `http://127.0.0.1:5173`（Vite 把 `/api` 代理到 `127.0.0.1:8000`） |
 | **D · 仅后端 API（不构建前端）** | 本机自测 / CI / 接口联调 | `cd backend && python -m uvicorn app.main:app --port 8000`，随后 `curl http://127.0.0.1:8000/api/health` | 静态目录缺失时 `/` 返回**降级提示页**，`/api/*` 完整可用 |
 
 模式 B/C/D 首次运行请先在 `backend/` 下执行 `python -m pip install -r requirements.txt`（可选 OCR：`python -m pip install -r requirements-ocr.txt`）。
 
-> **模式 A 数据目录权限**：`docker-compose.yml` 会把宿主机 `./data` 挂载到容器 `/app/data`，并以一次性 `data-init` 容器自动把该目录属主改为容器内 `appuser`（UID 10001），无需手动 chown；该容器复用应用镜像 `bill-analyzer:local`，不额外拉取第三方镜像。若跳过 compose、改用 `docker run` 或旧版部署脚本直接启动，需先执行 `mkdir -p data && chown -R 10001:10001 data`，否则应用会因无法写库而反复重启、8000 端口不监听。
+> **模式 A / A2 数据目录权限**：`data/` 挂载到容器 `/app/data`，容器内以 `appuser`（UID 10001）运行。一键脚本和 `deploy/install-centos7.sh` 都会自动 `chown -R 10001:10001 data`；compose 路径由 `data-init` 一次性容器自动对齐属主（复用应用镜像，不额外拉第三方镜像）。若手动 `docker run` 跳过这些步骤，需先 `mkdir -p data && chown -R 10001:10001 data`，否则应用反复重启、8000 不监听。
+>
+> **前端已随仓库提供**：`frontend/dist/` 已纳入版本控制，安装时不需要 node/npm，也不需要现场 `npm ci && npm run build`。只有在**修改前端源码后**才需要第 2 章的构建命令，且需把新 `dist/` 一并更新到部署目录。
 
 ## 2. 常用命令
 
@@ -57,26 +103,106 @@ npm run dev            # 模式 C
 
 本机若 `docker` 命令不可用（例如 Windows 开发环境），`Dockerfile` / `docker-compose.yml` 仅做**静态校验**（YAML 语法、指令与端口/挂载/healthcheck/restart 配置检查），**不构建镜像、不启动容器**。请使用模式 B/C/D 完成等价自测；部署到 J900 时再执行 `docker compose up -d --build`。
 
-## 6. J900 部署步骤
+## 6. 生产安装完整指南（含三种网络情况）
 
-1. 将整个项目目录拷到 J900（x86，≤4GB 内存），确认已安装 Docker 与 Docker Compose 插件。
-2. `cp .env.example .env`；如需局域网访问，设置 `BILL_ANALYZER_ACCESS_TOKEN` 为一个随机长口令。
-   > `data/` 属主由 `data-init` 容器在启动时自动对齐（UID 10001）。若手动改过目录属主导致启动失败，执行 `chown -R 10001:10001 data/` 后 `docker compose up -d` 即可恢复。
-3. `docker compose up -d --build`；首次构建会安装前端依赖并产出 `dist/`。
-   > 提示：镜像默认**不含 OCR 引擎**，截图会走手工录入降级（设计内的保守策略，功能不残缺）；如需截图识别，请按第 9 章「在 J900（Docker）上持久启用 OCR」启用。
-4. `curl http://127.0.0.1:8000/api/health` 应返回 200；浏览器打开 `http://<J900-IP>:8000`。
-5. `docker compose logs -f` 观察启动日志；`docker compose restart` 后数据仍在（卷 `./data`）。
-6. 断网验证：断开外网后刷新页面，看板、明细、导入、导出功能不应发起任何第三方域名请求。
+一键命令见第 0 章。本章说明前置条件、不同网络环境下如何选参数，以及验证与运维。
+
+### 6.1 前置条件（只需要 Docker）
+
+- **系统**：Linux x86_64（CentOS 7 / Ubuntu 18.04+ 等），内存 ≥1GB、磁盘 ≥1GB。
+- **Docker**：安装方法见第 0 章「组件安装」。一键脚本**不强依赖 Docker Compose**——它用 `docker build` + `docker run`，因此 compose 版本差异不会导致部署失败。
+- **源码**：仓库自带 `frontend/dist/`，无需 node/npm。
+
+### 6.2 一键安装
+
+```bash
+git clone https://github.com/wangsong-zz/Trace_Money.git && cd Trace_Money && sudo bash install.sh
+```
+
+执行完后按屏幕提示打开 `http://<主机IP>:8000`，输入打印出的访问口令。
+
+### 6.3 无法拉取镜像怎么办（按网络情况对号入座）
+
+安装失败绝大多数是**网络出口问题**（拉不到基础镜像 `python:3.12-slim` 或 pip 依赖），不是代码问题。按你的网络环境选一种：
+
+**情况一：能正常访问 Docker Hub 和 PyPI** → 无需任何参数，直接 `sudo bash install.sh`。
+
+**情况二：Docker Hub 受限，但能访问国内镜像站 / pip 镜像**（国内主机常见）→ 用环境变量换源：
+
+```bash
+# 基础镜像走国内加速站 + pip 走清华源
+BASE_IMAGE=docker.m.daocloud.io/library/python:3.12-slim \
+PIP_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple \
+sudo bash install.sh
+```
+
+- 基础镜像可换成你网络可达的任意 Python 3.12 镜像源，例如 `docker.1ms.run/library/python:3.12-slim`。
+- 也可给 Docker 守护进程配加速（对**所有**镜像生效，需重启 docker，会影响其它服务，请知悉）：编辑 `/etc/docker/daemon.json` 写入 `{"registry-mirrors":["https://docker.m.daocloud.io","https://docker.1ms.run"]}`，`systemctl daemon-reload && systemctl restart docker` 后重跑脚本。
+- pip 其他可选源：阿里 `https://mirrors.aliyun.com/pypi/simple`、清华 `https://pypi.tuna.tsinghua.edu.cn/simple`。
+
+**情况三：完全无法拉取任何镜像（离线内网 / 出口封锁）** → 用「一台能联网的机器」导出镜像再导入，全程不再联网构建：
+
+```bash
+# —— 在第 1 步：能联网的机器上（任意 Linux/Mac/装了 Docker 的机器）——
+docker pull python:3.12-slim
+docker save -o python312.tar python:3.12-slim
+
+# —— 第 2 步：把两样东西拷到目标服务器 ——
+#   a) python312.tar
+#   b) 整个项目目录（在能联网的机器上 git clone 后，连同 frontend/dist 一起打包）
+scp python312.tar <user>@<服务器IP>:/tmp/
+
+# —— 第 3 步：目标服务器上导入镜像后安装 ——
+docker load -i /tmp/python312.tar
+cd <解压后的项目目录> && sudo bash install.sh
+```
+
+脚本检测到本地已有 `python:3.12-slim` 会跳过拉取；pip 依赖若也需离线，可在联网机下载 wheel 搭本地源，或用 `PIP_INDEX` 指向内网 PyPI 镜像。
+
+> 若连 pip 也无法联网：源码 `backend/requirements.txt` 依赖不多（约 11 个核心包），可在联网机 `pip download -r backend/requirements.txt -d wheels/`，把 `wheels/` 一并拷到目标机，改用本地目录源安装（需据实际环境微调 `PIP_INDEX`）。
+
+### 6.4 验证
+
+```bash
+curl http://127.0.0.1:8000/api/health     # 应返回 200，含 status/version/schema_version
+docker ps --filter name=bill-analyzer      # 状态 Up (healthy)
+docker logs -f bill-analyzer               # 启动日志
+```
+
+浏览器打开 `http://<服务器IP>:8000`。断网后刷新，看板/明细/导入/导出不应发起任何第三方域名请求。
+
+### 6.5 运维
+
+- **改配置**：编辑 `<APP_DIR>/.env`（默认 `/opt/bill-analyzer/.env`）后 `docker restart bill-analyzer`。
+- **升级**：下载新版本源码到同目录，重跑 `sudo bash install.sh`（幂等，只替换本项目容器/镜像，`data/` 保留）。
+- **备份**：停止写入后打包整个 `data/`（含 `bill.db` 与 `.secret_key`，两者必须一起备份）。
+- **卸载**：`docker rm -f bill-analyzer && docker rmi bill-analyzer:local`（数据仍在 `data/`，确认不需要后一并删除）。
+- **镜像默认不含 OCR 引擎**，截图走手工录入降级（功能不残缺）；需要截图识别见第 9 章。
+
+### 6.6 使用 Compose 管理（可选）
+
+若你已有 Docker Compose v2 环境，也可用 compose 方式（根目录 `Dockerfile` 多阶段构建，需要能拉 `node:22-alpine` + `python:3.12-slim`）：
+
+```bash
+cp .env.example .env && docker compose up -d --build
+```
+
+数据目录由 `data-init` 容器自动对齐权限。**弱网/受限网络优先用第 0 章的一键脚本**（单镜像、不拉 node）。
 
 ## 7. 目录结构
 
 ```
+install.sh           一键安装脚本（新服务器入口，幂等）
+Dockerfile.release   弱网友好的单阶段发布镜像（只拉 python 一个基础镜像，不构建前端）
+Dockerfile           多阶段镜像（开发/Compose 用，含 node 构建前端阶段）
+docker-compose.yml   Compose 部署（含 data-init 权限对齐容器）
 backend/app/         FastAPI 应用（config / db / schemas / parsers / services / duplicate / channels / api / main）
 backend/app/duplicate.py   重复检测评分与成组（时间窗口 / 相似度 / 5 项权重）
 backend/app/channels.py    邮箱 IMAP / Fernet 密码本 / 调度 / OCR Provider 与候选校对
 backend/tests/       pytest 用例与脱敏合成 fixtures（禁止真实账单）
 backend/tests/fixtures/  cmb.pdf / wechat_screenshot.png / encrypted_bills.zip / labels.json
 frontend/src/        React + Vite + MUI + Tailwind 页面
+frontend/dist/       已构建前端产物（随仓库提供，安装时无需 node/npm）
 frontend/src/pages/Settings.tsx  配置中心（邮箱与规则 / 分类规则 / 检测参数 / 密码本）
 frontend/src/components/Common.tsx  共享四态 / 二次确认 / 分页 / 差异高亮
 frontend/src/components/Charts.tsx  图表封装（Recharts，仅随「总览看板」路由按需加载）

@@ -1,0 +1,68 @@
+# ---------------------------------------------------------------------------
+# 发布版镜像（一键安装 / 弱网环境默认使用）
+#
+# 与根目录多阶段 Dockerfile 的区别：
+#   1. 单阶段，只依赖 python:3.12-slim 一个基础镜像（不拉 node:22-alpine，
+#      也不拉 # syntax=docker/dockerfile:1 构建器镜像）——弱网/受限网络少两个拉取点。
+#   2. 直接 COPY 仓库内已构建的 frontend/dist（已纳入版本控制），不跑 npm ci/build。
+#   3. BASE_IMAGE / PIP_INDEX_URL 可通过 --build-arg 覆盖，便于换国内可达源。
+#
+# 用法见仓库根目录 install.sh（一条命令完成安装）。
+# ---------------------------------------------------------------------------
+ARG BASE_IMAGE=python:3.12-slim
+FROM ${BASE_IMAGE}
+
+# 构建期开关
+ARG ENABLE_OCR=0
+ARG PIP_INDEX_URL=""
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    DATA_DIR=/app/data \
+    STATIC_DIR=/app/static \
+    TZ=Asia/Shanghai
+
+WORKDIR /app
+
+# 普通模式跳过 apt-get（弱网下 deb.debian.org 常超时）；仅 OCR 模式才装二进制依赖
+RUN if [ "$ENABLE_OCR" = "1" ]; then \
+      apt-get update \
+      && apt-get install -y --no-install-recommends \
+           tesseract-ocr tesseract-ocr-chi-sim libgl1 libglib2.0-0 \
+      && rm -rf /var/lib/apt/lists/*; \
+    else \
+      echo "ENABLE_OCR=0: 使用基础镜像自带时区数据，跳过 apt-get"; \
+    fi
+
+COPY backend/requirements.txt /app/requirements.txt
+COPY backend/requirements-ocr.txt /app/requirements-ocr.txt
+RUN if [ -n "$PIP_INDEX_URL" ]; then \
+      pip install --no-cache-dir -i "$PIP_INDEX_URL" -r /app/requirements.txt; \
+    else \
+      pip install --no-cache-dir -r /app/requirements.txt; \
+    fi \
+    && if [ "$ENABLE_OCR" = "1" ]; then \
+        if [ -n "$PIP_INDEX_URL" ]; then \
+          pip install --no-cache-dir -i "$PIP_INDEX_URL" -r /app/requirements-ocr.txt; \
+        else \
+          pip install --no-cache-dir -r /app/requirements-ocr.txt; \
+        fi; \
+    else \
+        echo "ENABLE_OCR=0: skip optional OCR extras"; \
+    fi
+
+COPY backend/app /app/app
+COPY frontend/dist /app/static
+
+RUN useradd --create-home --uid 10001 appuser \
+    && mkdir -p /app/data/uploads /app/data/exports /app/data/logs /app/data/models \
+    && chown -R appuser:appuser /app/data /app
+
+USER appuser
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).read()"
+
+CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
