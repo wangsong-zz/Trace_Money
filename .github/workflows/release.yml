@@ -1,8 +1,8 @@
 name: Create Release
 
-# 发布流水线：推送 RELEASE_NOTES.md 或本文件到 main 后，为 v1.3.0 创建 Release。
+# 发布流水线：推送 RELEASE_NOTES.md 或本文件到 main 后，为 v1.4.0 创建 Release。
 # 使用 GitHub 内置 GITHUB_TOKEN，无需外部 token。
-# 成功后创建 release-created/v1.3.0 分支作为可远程验证的标记。
+# 成功后创建 release-created/v1.4.0 分支作为可远程验证的标记。
 on:
   push:
     branches: [main]
@@ -21,11 +21,11 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Create or update v1.3.0 release
+      - name: Create or update v1.4.0 release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.3.0
-          name: v1.3.0 - PDF 口令自动恢复
+          tag_name: v1.4.0
+          name: v1.4.0 - 同源跨账单精确重复自动合并
           body_path: RELEASE_NOTES.md
           draft: false
           prerelease: false
@@ -34,4 +34,4 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git push origin HEAD:refs/heads/release-created/v1.3.0 --force
+          git push origin HEAD:refs/heads/release-created/v1.4.0 --force

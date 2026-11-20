@@ -20,6 +20,11 @@
 ≤2 分钟），不再受文本相似度阈值影响。扫描结束后若 ``auto_merge_same_store`` 开启，
 由 :class:`AutoMergeService` 对满足硬条件的组直接合并（镜像对豁免同店检查；同一条
 merge 路径、零 transactions 写入、可撤销）。
+
+另设「同源跨账单精确重复」硬证据通道（``cross_statement_duplicate_match``）：
+同一笔交易因流水区间重叠/重复导出，在多份同源账单各记一遍。银行侧流水号为空、
+同源惩罚使常规打分低于阈值，故按「同日 + 同额 + 同商户摘要逐字相同 + 不同账单
++ 可比时刻 ≤2 分钟」硬条件直接成边并允许自动合并（生产 9/10 月工资漏网即此场景）。
 统计口径完全由「组状态 + 成员关系」驱动（``db.py`` 的 NOT EXISTS 视图），
 因此去重全流程 **零 transactions 写入**：``duplicate_group_id`` 列保留但恒为 NULL。
 """
@@ -252,6 +257,117 @@ CHANNEL_MIRROR_NOTE: str = (
     "自动合并：同一天、相同金额、不同账单、时间相符（渠道镜像，商户名不同）"
 )
 
+# ---------------------------------------------------------------------------
+# 同源跨账单「精确重复」：同一份交易在多份流水里被重复记录
+#
+# 背景（生产 #22 / 中行 9、10 月工资）：一份银行流水被导出多次（或两份流水时间
+# 区间重叠），同一笔交易在多份账单里各出现一次。它们来源相同、日期相同、金额
+# 相同、商户/摘要逐字相同，本应合并，却因为两条路都被挡住而漏网：
+#   * G6/G7 依赖 raw_serial_no，而中行 / 招行的流水号是空（parsed 为 NULL），
+#     幂等键失效；
+#   * §3.4.3 打分同源 s_cross=0 且乘 0.85 惩罚 -> 最高 0.638 < 0.75 阈值。
+#
+# 因此新增硬证据通道：当两条记录 **来源相同 + 金额严格相等 + 同一自然日 +
+# 方向相同且非 neutral + 商户与摘要规范化后完全相同 + 出自两个不同账单 +
+# 可比时刻相差 ≤2 分钟（无精确时刻则仅用同日兜底）** 时，判定为同一笔交易的
+# 重复记账。这是比文本相似度更硬的证据（逐字相同 + 跨账单），不参与打分阈值。
+#
+# 与「同一来源出现多笔可能是当天两笔真实消费」的区别：那条规则针对商户名相同
+# 但时刻不同（如 1 小时买两杯咖啡），本通道额外要求**可比时刻 ≤2 分钟**且
+# **出自两份不同账单**，双重条件排除真实的两笔独立消费。
+CROSS_STATEMENT_DUP_NOTE: str = (
+    "自动合并：同一笔交易在多份流水重复记账（同源、同日、同额、同商户、不同账单）"
+)
+
+
+def _normalized_identity(row: dict[str, Any]) -> tuple[str, str]:
+    """返回 (规范化商户, 规范化摘要) 二元组，用于逐字比对两条记录。"""
+    return (
+        norm(str(row.get("merchant") or "")),
+        norm(str(row.get("title") or "")),
+    )
+
+
+def cross_statement_duplicate_match(
+    a: dict[str, Any], b: dict[str, Any]
+) -> tuple[bool, str]:
+    """判定两条记录是否为同源跨账单精确重复；返回 ``(命中, 未命中原因)``。
+
+    硬条件（全部满足才命中）：
+    1. 来源相同；
+    2. 金额 ``amount_cent`` 严格相等；
+    3. ``occurred_date`` 同一自然日；
+    4. 方向相同且非 neutral；
+    5. 商户与摘要规范化后逐字相同（两边都为空不算）；
+    6. 出自两个不同账单（``import_id`` 均非空且不同）；
+    7. 可比精确时刻相差 ≤2 分钟；仅日期账单跳过该条，由第 3 条兜底。
+    """
+    if str(a.get("source") or "") != str(b.get("source") or ""):
+        return False, "来源不相同"
+    try:
+        if int(a["amount_cent"]) != int(b["amount_cent"]):
+            return False, "金额不完全相同"
+    except (KeyError, TypeError, ValueError):
+        return False, "金额缺失"
+    if str(a.get("occurred_date") or "") != str(b.get("occurred_date") or ""):
+        return False, "不是同一天"
+    direction = str(a.get("direction") or "")
+    if (not direction or direction == "neutral"
+            or direction != str(b.get("direction") or "")):
+        return False, "收支方向不一致或含不计收支行"
+    left_identity = _normalized_identity(a)
+    right_identity = _normalized_identity(b)
+    if not left_identity[0] and not left_identity[1]:
+        return False, "商户与摘要均为空，无法逐字比对"
+    if left_identity != right_identity:
+        return False, "商户/摘要不是逐字相同"
+    a_bill = str(a.get("import_id") or "")
+    b_bill = str(b.get("import_id") or "")
+    if not a_bill or not b_bill or a_bill == b_bill:
+        return False, "不是来自两个不同账单的流水"
+    window_ok, reason = _time_window_ok([a, b])
+    if not window_ok:
+        return False, reason
+    return True, ""
+
+
+def build_cross_statement_reasons(
+    a: dict[str, Any],
+    b: dict[str, Any],
+    weights: dict[str, float],
+) -> list[dict[str, Any]]:
+    """跨账单精确重复的证据链（明确标注走硬证据通道，不参与文本相似度打分）。"""
+    pair = [int(a["id"]), int(b["id"])]
+    merchant, title = _normalized_identity(a)
+    return [
+        {
+            "key": "amount_equal", "label": "金额相同",
+            "detail": f"两笔金额均为 {yuan(int(a['amount_cent']))} 元（整数分严格相等）",
+            "score": round(weights["w_amount"], 6), "pair": pair,
+        },
+        {
+            "key": "time_diff", "label": "同日同刻",
+            "detail": f"{a['occurred_date']} 同一自然日；可比时刻相差 ≤2 分钟或均只有记账日期",
+            "score": round(weights["w_time"], 6), "pair": pair,
+        },
+        {
+            "key": "same_identity", "label": "商户摘要逐字相同",
+            "detail": f"规范化后商户「{merchant}」、摘要「{title}」完全相同",
+            "score": round(weights["w_text"], 6), "pair": pair,
+        },
+        {
+            "key": "same_source", "label": "同源跨账单重复",
+            "detail": f"均来自 {a['source']}，但分属 import_id {a.get('import_id')} / "
+                      f"{b.get('import_id')} 两份账单",
+            "score": round(weights["w_cross"], 6), "pair": pair,
+        },
+        {
+            "key": "total_score", "label": "综合得分",
+            "detail": "命中跨账单精确重复硬证据通道（不参与文本相似度打分与同源惩罚）",
+            "score": 1.0, "pair": pair,
+        },
+    ]
+
 
 def mirror_channel(row: dict[str, Any]) -> str:
     """银行侧渠道镜像行返回对应渠道来源（alipay / wechat），否则返回空串。"""
@@ -478,10 +594,18 @@ def evaluate_auto_merge(rows: Sequence[dict[str, Any]]) -> tuple[bool, str]:
         return False, "收支方向不一致"
     if any(str(row["direction"]) == "neutral" for row in rows):
         return False, "含不计收支行"
+    # 同源缓冲：同一来源出现多笔，通常是当天的两笔真实消费，默认留人工判断。
+    # 但「同源跨账单精确重复」（同日同额同商户、出自两份不同账单）例外：这是
+    # 同一笔交易被重复记账，金额/商户/时刻三重硬证据足以自动合并。
     sources = [str(row["source"]) for row in rows]
-    if len(set(sources)) < len(sources):
+    cross_dup = (
+        len(rows) == 2
+        and cross_statement_duplicate_match(rows[0], rows[1])[0]
+    )
+    if len(set(sources)) < len(sources) and not cross_dup:
         return False, "同一来源出现多笔（可能是当天的两笔真实消费）"
     # 渠道镜像对（银行流水 + 对应渠道明细）商户名天然不同，豁免同店检查；
+    # 同源跨账单精确重复商户名逐字相同，自然通过下面的同店检查。
     # 组内超过 2 条时不豁免，避免一对多歧义被强行合并。
     mirror = False
     if len(rows) == 2:
@@ -769,6 +893,19 @@ class DuplicateDetector:
             return PairScore(
                 txn_a=pair[0], txn_b=pair[1], score=1.0, reasons=reasons,
                 days_diff=days_diff, similarity=similarity, cross_source=True,
+            )
+
+        # 同源跨账单精确重复硬证据通道：银行流水被重复导出/区间重叠时，同一笔
+        # 交易在多份账单各记一遍。中行/招行无流水号、同源惩罚使常规打分仅
+        # 0.638 < 0.75，会整组漏网（生产 9/10 月工资即此场景）。硬条件全部
+        # 满足时直接成边，跳过文本相似度打分与同源惩罚。
+        cross_ok, _cross_reason = cross_statement_duplicate_match(a, b)
+        if cross_ok:
+            days_diff = delta_ts / 86400.0
+            reasons = build_cross_statement_reasons(a, b, params.weights)
+            return PairScore(
+                txn_a=pair[0], txn_b=pair[1], score=1.0, reasons=reasons,
+                days_diff=days_diff, similarity=1.0, cross_source=False,
             )
 
         weights = params.weights
@@ -1549,6 +1686,8 @@ class AutoMergeService:
                 mirror_keys = [store_key(row) for row in rows]
                 if not _same_store(mirror_keys[0], mirror_keys[1]):
                     note = CHANNEL_MIRROR_NOTE
+            elif len(rows) == 2 and cross_statement_duplicate_match(rows[0], rows[1])[0]:
+                note = CROSS_STATEMENT_DUP_NOTE
             final_reason = reason
             if ok:
                 eligible += 1
@@ -1679,4 +1818,6 @@ __all__ = [
     "channel_mirror_match", "mirror_channel", "build_channel_mirror_reasons",
     "prune_ambiguous_mirror_edges",
     "CHANNEL_MIRROR_NOTE", "CHANNEL_MIRROR_PREFIXES",
+    "cross_statement_duplicate_match", "build_cross_statement_reasons",
+    "_normalized_identity", "CROSS_STATEMENT_DUP_NOTE",
 ]

@@ -89,6 +89,7 @@ npm run dev            # 模式 C
 - 退款归一为 `direction=income` 且 `category=退款`；原始方向保留在 `raw_transactions.original_direction` 与 `raw_payload`。
 - 合并只改组状态并写审计，**绝不物理删除原始行**；撤销后统计口径恢复。
 - **自动合并硬条件**（开关 `auto_merge_same_store`，默认开启）：同一天 + 同一家店 + 相同金额 + 同一收支方向 + 每来源最多一条 + 每条成员出自两份不同账单（`import_id` 两两不同）+ 两边都有精确时刻时相差 ≤2 分钟。信用卡对账单常只有记账日期（归一化成 `T00:00:00` 占位），此时跳过时间判定、由「同一自然日」兜底。渠道镜像另有「严格 1:1」硬约束：同一条银行流水若同日同额匹配到 ≥2 条明细（无论商户名是否相同、间隔多久，如一条银行流水配到两条同商户的哈啰出行/铁路12306/济南地铁明细），判定为歧义、所有相关镜像边一律不成组——一笔银行支付只对应一条渠道明细，避免把两笔独立消费绑成待审核组。可用 `POST /api/duplicates/auto-merge`（`dry_run` 试算）手动触发；撤销后写抑制对，不会被下一轮扫描重新合上。
+- **同源跨账单精确重复（v1.4.0 新增）**：两份不同账单的重叠期里，同一笔交易以完全相同的日期、时刻、金额、商户与摘要重复出现时（银行流水无流水号，常规打分会被同源惩罚压到阈值以下），走独立硬证据通道直接成边并自动合并：同源 + 同额 + 同一自然日 + 同向非 neutral + 商户与摘要规范化后逐字相同 + 出自两份不同账单 + 可比时刻相差 ≤2 分钟（只有记账日期的账单跳过时刻比较）。同一份账单内的两笔同日同额同商户消费按设计保留为独立交易，避免误删真实消费。
 - 统一时区 `Asia/Shanghai (UTC+8)`，人民币元，2 位小数，`ROUND_HALF_UP`。
 
 ## 4. 凭据、日志与备份
@@ -197,7 +198,7 @@ Dockerfile.release   弱网友好的单阶段发布镜像（只拉 python 一个
 Dockerfile           多阶段镜像（开发/Compose 用，含 node 构建前端阶段）
 docker-compose.yml   Compose 部署（含 data-init 权限对齐容器）
 backend/app/         FastAPI 应用（config / db / schemas / parsers / services / duplicate / channels / api / main）
-backend/app/duplicate.py   重复检测评分与成组（时间窗口 / 相似度 / 5 项权重）
+backend/app/duplicate.py   重复检测评分与成组（时间窗口 / 相似度 / 5 项权重 / 同源跨账单精确通道）
 backend/app/channels.py    邮箱 IMAP / Fernet 密码本 / 调度 / OCR Provider 与候选校对
 backend/tests/       pytest 用例与脱敏合成 fixtures（禁止真实账单）
 backend/tests/fixtures/  cmb.pdf / wechat_screenshot.png / encrypted_bills.zip / labels.json
