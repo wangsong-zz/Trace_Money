@@ -1,0 +1,27 @@
+name: Create Release
+
+# 一次性发布流水线：推送本文件与 RELEASE_NOTES.md 到 main 后自动为 v1.3.0 创建 Release。
+# 使用 GitHub 内置的 GITHUB_TOKEN，不需要任何外部 token。
+on:
+  push:
+    branches: [main]
+    paths:
+      - "RELEASE_NOTES.md"
+      - ".github/workflows/release.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create or update v1.3.0 release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.3.0
+          name: v1.3.0 - PDF 口令自动恢复
+          body_path: RELEASE_NOTES.md
+          draft: false
+          prerelease: false
