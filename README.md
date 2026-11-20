@@ -280,6 +280,9 @@ docker compose up -d --build    # 必须带 --build，构建参数才会生效
 ## 10. 加密附件与密码本
 
 - 微信支付 / 支付宝导出的账单常为**加密 ZIP**，招商银行信用卡对账单与中国银行交易流水常为**加密 PDF**（中行流水为带打开口令的文本表格，口令值按银行 App 提示填入密码本的 `pdf:*` 条目，多条候选会依次尝试）。导入中心「手动上传」提供「加密 ZIP 密码」「PDF 密码」临时输入；未填写时后端会用密码本中的候选密码依次尝试解密。
+- **PDF 口令自动恢复（v1.3.0 新增）**：中行每份流水的打开口令独立随机（常见 6 位数字），逐份去 App 查密码很麻烦。当邮箱导入或手动上传的 PDF 所有密码本候选都返回 `2004`（需要口令）时，服务会自动在独立子进程里多核爆破 `000000–999999`；命中后把口令写进密码本、直接完成入库，拉取日志记 `pdf_crack_success`。破不出来则保持原来的 `retry_pending`，不写幂等标记，下一轮仍可重试。
+  - **适用范围**：Standard V1/R3、RC4-40、6 位数字口令的 PDF（中行流水即此类）。其它加密版本或非 6 位数字口令会快速跳过，仍需人工填密码本。
+  - **配置**：`pdf_auto_crack`（默认 `true`，环境变量 `BILL_ANALYZER_PDF_AUTO_CRACK=0` 关闭）、`pdf_crack_max_seconds`（默认 300 秒，范围 30–1800，环境变量 `BILL_ANALYZER_PDF_CRACK_MAX_SECONDS`），可在「配置中心 → 检测参数」的 `GET/PUT /api/settings` 查看与修改。4 核 Celeron 上全量 100 万候选实测约 150 秒。
 - 邮箱自动拉取附件同样支持：ZIP 用 `pyzipper` 解密解压后逐文件交给统一导入管线，PDF 密码透传到解析器；解密失败只影响该文件并在导入结果里给出原因，不中断整批。
 - 「配置中心 → 密码本」（`GET/POST /api/secrets`、`DELETE /api/secrets/{key}`）：值以 **Fernet** 对称加密写入 `data/secrets`，界面与接口只返回 `key` / `configured` / `has_value` / `updated_at`，**绝不明文回显**；保存后输入框立即清空。新增同名 key 覆盖旧密文，删除走二次确认。
 - **备份要求**：主密钥文件 `data/.secret_key`（首次启动自动生成，权限 600）必须与 `data/bill.db` 一起备份，否则加密凭据无法解密；日志文件经 `RedactingFilter` 脱敏（password / token / 授权码 / 已注册密钥值）。整体备份 / 恢复只需停止写入后打包、拷回整个 `data/` 目录。

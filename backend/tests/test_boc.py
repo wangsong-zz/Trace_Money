@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from app import channels, db
+from app import channels, config, db
 from app.channels import MailMessage, MailService, SecretBook, infer_source_hint
 from app.parsers import ParseContext, detect_source, parse_file, source_text_probe
 from app.parsers.builtin import _normalize_boc_pdf_rows
@@ -399,6 +399,9 @@ def test_pull_tries_every_pdf_password_candidate(repo, monkeypatch) -> None:
 
 def test_pull_keeps_uid_unprocessed_when_password_missing(repo, monkeypatch) -> None:
     """口令全错：本次不入库、不写幂等标记；补上口令后下一轮自动成功。"""
+    # 这条用例专门验证「口令缺失时的重试语义」，关掉自动恢复避免它把口令破出来。
+    with db.connect() as connection:
+        config.save_settings({"pdf_auto_crack": False}, connection)
     book = SecretBook(repo)
     book.put(SecretIn(key="pdf:only_wrong", value="000000"))
 
@@ -420,6 +423,29 @@ def test_pull_keeps_uid_unprocessed_when_password_missing(repo, monkeypatch) -> 
     assert "90001" in _processed_uids()
     with db.connect() as connection:
         assert int(connection.execute("SELECT COUNT(*) FROM transactions").fetchone()[0]) == 14
+
+
+def test_pull_auto_cracks_boc_pdf_when_candidates_exhausted(repo, monkeypatch) -> None:
+    """中行 PDF 口令候选全错时自动恢复、保存口令并成功入库。"""
+    seen: list[int] = []
+
+    def fake_crack(path: Path, max_seconds: int) -> str:
+        seen.append(max_seconds)
+        return BOC_PASSWORD
+
+    monkeypatch.setattr(channels, "_crack_pdf_password", fake_crack)
+    book = SecretBook(repo)
+    book.put(SecretIn(key="pdf:only_wrong", value="000000"))
+
+    outcome = _pull(repo, monkeypatch, [_boc_mail()])
+    assert outcome.code == 0
+    assert outcome.result.files_imported == 1
+    assert seen and seen[0] > 0
+    assert any(entry.get("status") == "pdf_crack_success" for entry in _pull_detail())
+    assert any(
+        item.key.startswith("pdf:中行流水-auto-") for item in SecretBook(repo).list_items()
+    )
+    assert "90001" in _processed_uids()
 
 
 def test_pull_skips_uid_already_processed(repo, monkeypatch) -> None:

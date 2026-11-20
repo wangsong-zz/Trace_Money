@@ -828,6 +828,8 @@ class SettingsOut(BaseModel):
     ocr_unload_after_seconds: int = 300
     mail_pull_interval_minutes: int = 30
     zip_auto_crack: bool = True
+    pdf_auto_crack: bool = True
+    pdf_crack_max_seconds: int = 300
     auto_merge_same_store: bool = True
 
     @classmethod
@@ -852,6 +854,8 @@ class SettingsIn(BaseModel):
     ocr_unload_after_seconds: int | None = Field(default=None, ge=0, le=3600)
     mail_pull_interval_minutes: int | None = Field(default=None, ge=1, le=10080)
     zip_auto_crack: bool | None = None
+    pdf_auto_crack: bool | None = None
+    pdf_crack_max_seconds: int | None = Field(default=None, ge=30, le=1800)
     auto_merge_same_store: bool | None = None
 
 

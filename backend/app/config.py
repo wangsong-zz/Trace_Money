@@ -79,6 +79,9 @@ DEFAULT_SETTINGS: Final[dict[str, Any]] = {
     "mail_pull_interval_minutes": 30,
     "zip_auto_crack": True,
     "zip_auto_crack_digits": 6,
+    # 中行流水 PDF 每份独立 6 位数字口令：全部候选失败时自动恢复
+    "pdf_auto_crack": True,
+    "pdf_crack_max_seconds": 300,
     # 同日 + 同店 + 同额 + 出自不同账单 + 时间相符的组直接合并（不进入人工审核队列）
     "auto_merge_same_store": True,
 }
@@ -96,6 +99,8 @@ ENV_SETTING_KEYS: Final[dict[str, str]] = {
     f"{ENV_PREFIX}MAIL_PULL_INTERVAL_MINUTES": "mail_pull_interval_minutes",
     f"{ENV_PREFIX}ZIP_AUTO_CRACK": "zip_auto_crack",
     f"{ENV_PREFIX}ZIP_AUTO_CRACK_DIGITS": "zip_auto_crack_digits",
+    f"{ENV_PREFIX}PDF_AUTO_CRACK": "pdf_auto_crack",
+    f"{ENV_PREFIX}PDF_CRACK_MAX_SECONDS": "pdf_crack_max_seconds",
     f"{ENV_PREFIX}AUTO_MERGE_SAME_STORE": "auto_merge_same_store",
     "TZ": "timezone",
 }

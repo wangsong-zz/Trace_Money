@@ -26,13 +26,17 @@ import asyncio
 import base64
 import email
 import fnmatch
+import hashlib
 import imaplib
 import importlib.util
 import io
 import json
 import logging
+import os
 import re
 import socket
+import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -45,6 +49,7 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from app import config
+from app import pdfcrack
 from app import zipcrack
 from app.db import Repository
 from app.parsers import PARSER_REGISTRY, ParseContext, register
@@ -264,6 +269,47 @@ def _passwords(kind: str, explicit: str = "", book: SecretBook | None = None) ->
             if value not in result:
                 result.append(value)
     return result
+
+
+def _crack_pdf_password(path: Path, max_seconds: int) -> str | None:
+    """用独立子进程恢复 6 位数字 PDF 口令；失败返回 None，绝不影响主进程。
+
+    以 ``subprocess`` 而非 ``multiprocessing.Pool`` 启动，是为了避免在
+    APScheduler 线程 / uvicorn 线程池里 fork 造成死锁。子进程内部才做多核并行。
+    """
+    try:
+        params = pdfcrack.extract_params(path.read_bytes())
+    except (OSError, pdfcrack.EncryptedPDFError):
+        return None
+    workers = max(1, min(4, os.cpu_count() or 1))
+    command = [
+        sys.executable, "-m", "app.pdfcrack",
+        "--o", params["O"].hex(),
+        "--u", params["U"].hex(),
+        "--id", params["ID"].hex(),
+        "--p", str(params["P"]),
+        "--length", str(params["Length"]),
+        "--r", str(params["R"]),
+        "--workers", str(workers),
+        "--max-seconds", str(max_seconds),
+    ]
+    try:
+        completed = subprocess.run(
+            command,
+            cwd=str(Path(__file__).resolve().parent.parent),
+            capture_output=True,
+            text=True,
+            timeout=max_seconds + 30,
+        )
+    except (subprocess.SubprocessError, OSError):
+        return None
+    if completed.returncode != 0:
+        return None
+    for line in reversed((completed.stdout or "").splitlines()):
+        candidate = line.strip()
+        if re.fullmatch(r"\d{6}", candidate):
+            return candidate
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -1221,12 +1267,16 @@ class MailService:
             })
 
         triggered_by = "schedule" if trigger == "schedule" else "manual"
+        pdf_auto_crack = bool(config.get_setting("pdf_auto_crack", True))
+        pdf_crack_max_seconds = int(config.get_setting("pdf_crack_max_seconds", 300))
         imported_ok: dict[Path, bool] = {}
         for hint, paths in groups.items():
             if not paths:
                 continue
             for path, item in self._import_with_passwords(
-                paths, hint, triggered_by, pdf_passwords
+                paths, hint, triggered_by, pdf_passwords,
+                book=book, auto_crack=pdf_auto_crack,
+                max_seconds=pdf_crack_max_seconds, detail=detail,
             ):
                 imported_ok[path] = item.status in ("success", "skipped")
                 if item.import_id is not None and int(item.import_id) not in import_ids:
@@ -1292,16 +1342,23 @@ class MailService:
         hint: str,
         triggered_by: str,
         pdf_passwords: Sequence[str],
+        *,
+        book: SecretBook | None = None,
+        auto_crack: bool = False,
+        max_seconds: int = 180,
+        detail: list[dict[str, Any]] | None = None,
     ) -> list[tuple[Path, ImportFileResult]]:
         """按 PDF 口令候选逐个重试导入，返回 ``[(附件路径, 导入结果)]``。
 
         口令密码本允许多条 ``pdf:*`` 候选，但 :class:`ImportContext` 只承载一条；
         这里做的是"第一条失败（2004）就换下一条重试"——只有报 2004 的文件才会重跑，
         已成功的文件不会被重复导入（哈希幂等也兜了一层）。
+        中行流水密码是每份独立的 6 位数字，全部候选失败后可选自动恢复并重试。
         """
         candidates: list[str] = [str(item) for item in pdf_passwords if str(item)] or [""]
         pending: list[Path] = list(paths)
         resolved: list[tuple[Path, ImportFileResult]] = []
+        unresolved: dict[Path, ImportFileResult] = {}
         for index, password in enumerate(candidates):
             if not pending:
                 break
@@ -1320,11 +1377,59 @@ class MailService:
                     item.status == "failed"
                     and int(item.code) == int(ErrorCode.ENCRYPTED_PASSWORD_REQUIRED)
                 )
-                if has_next and needs_password:
-                    retry.append(path)
+                if needs_password:
+                    if has_next:
+                        retry.append(path)
+                    else:
+                        unresolved[path] = item
                     continue
                 resolved.append((path, item))
             pending = retry
+
+        if auto_crack and hint == Source.BOC.value and unresolved:
+            for path, failed_item in list(unresolved.items()):
+                if path.suffix.lower() != ".pdf":
+                    continue
+                if detail is not None:
+                    detail.append({
+                        "uid": "batch", "file": path.name, "status": "pdf_crack_started",
+                        "reason": "口令候选全部失败，开始 6 位数字恢复",
+                    })
+                password = _crack_pdf_password(path, max_seconds)
+                if not password:
+                    if detail is not None:
+                        detail.append({
+                            "uid": "batch", "file": path.name, "status": "pdf_crack_failed",
+                            "reason": "6 位数字恢复未找到口令（可能超时或非 6 位数字）",
+                        })
+                    continue
+                if book is not None:
+                    digest = hashlib.sha256(path.read_bytes()).hexdigest()[:8]
+                    try:
+                        book.put(SecretIn(
+                            key=f"pdf:中行流水-auto-{digest}", value=password,
+                        ))
+                    except (BizError, OSError):
+                        LOGGER.debug("保存自动恢复的 PDF 口令失败，不影响本次导入")
+                context = ImportContext(
+                    channel=ImportChannel.MAIL.value,
+                    source_hint=hint,
+                    triggered_by=triggered_by,
+                    zip_password="",
+                    pdf_password=password,
+                )
+                item = ImportService(self.repo).run([path], context).files[0]
+                if item.status in ("success", "skipped"):
+                    unresolved.pop(path, None)
+                    resolved.append((path, item))
+                    if detail is not None:
+                        detail.append({
+                            "uid": "batch", "file": path.name, "status": "pdf_crack_success",
+                            "import_id": item.import_id, "inserted_rows": item.inserted_rows,
+                        })
+                else:
+                    unresolved[path] = item
+        resolved.extend(unresolved.items())
         return resolved
 
     def list_logs(self, page: int = 1, size: int = 50) -> tuple[list[MailLogOut], int]:
