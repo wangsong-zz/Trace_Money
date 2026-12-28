@@ -177,6 +177,7 @@ def repair_legacy_self_transfers(
     repository = repo or Repository()
     try:
         if bool(config.get_setting(REPAIR_FLAG, False)):
+            LOGGER.info("历史本人账户互转修复：已完成过（%s），跳过", REPAIR_FLAG)
             return 0
         pending = int(
             repository.scalar(
@@ -188,6 +189,7 @@ def repair_legacy_self_transfers(
             or 0
         )
         if pending == 0:
+            LOGGER.info("历史本人账户互转修复：库中已无待复查的中行收入行，无需修复")
             _mark_done(repository)
             return 0
         names = _holder_names_from_transactions(repository)
