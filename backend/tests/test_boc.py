@@ -299,6 +299,53 @@ def test_repair_legacy_boc_self_transfer_income(repo) -> None:
     assert repair_legacy_self_transfers(repo) == 0
 
 
+def test_repair_retries_when_holder_name_unknown(repo, tmp_path: Path) -> None:
+    """识别不到持卡人姓名时不落一次性标记，补上 PDF 后下次启动仍能修复。"""
+    import shutil
+
+    from app.self_transfer import REPAIR_FLAG, repair_legacy_self_transfers
+
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    with repo.transaction() as connection:
+        import_id = connection.execute(
+            "INSERT INTO imports (channel, file_name, file_hash, status, created_at) "
+            "VALUES ('file', 'boc.pdf', 'hash-boc-retry', 'success', 'x')"
+        ).lastrowid
+        raw_id = connection.execute(
+            "INSERT INTO raw_transactions (import_id, source, source_row_no, created_at) "
+            "VALUES (?, 'boc', 1, 'x')",
+            (import_id,),
+        ).lastrowid
+        txn_id = connection.execute(
+            "INSERT INTO transactions (raw_id, import_id, occurred_at, occurred_ts, "
+            "occurred_date, amount_cent, direction, merchant, title, source, category, "
+            "created_at, updated_at) "
+            "VALUES (?, ?, '2026-12-18T21:07:00+08:00', 1766063220, '2026-12-18', 134800, "
+            "'income', '示例用户', '转账', 'boc', '收入', 'x', 'x')",
+            (raw_id, import_id),
+        ).lastrowid
+
+    assert repair_legacy_self_transfers(repo, uploads_root=uploads) == 0
+    assert not bool(config.get_setting(REPAIR_FLAG, False))
+
+    shutil.copy(BOC_PDF, uploads / "boc_statement.pdf")
+    assert repair_legacy_self_transfers(repo, uploads_root=uploads) == 1
+    fixed = repo.query_one(
+        "SELECT direction, category, title FROM transactions WHERE id = ?", (txn_id,)
+    )
+    assert fixed == {"direction": "neutral", "category": "转账", "title": "转账（本人账户互转）"}
+    assert bool(config.get_setting(REPAIR_FLAG, False))
+
+
+def test_repair_marks_done_without_boc_income(repo, tmp_path: Path) -> None:
+    """库里没有中行收入行时无需扫 uploads，直接落标避免每次启动重复扫描。"""
+    from app.self_transfer import REPAIR_FLAG, repair_legacy_self_transfers
+
+    assert repair_legacy_self_transfers(repo, uploads_root=tmp_path / "none") == 0
+    assert bool(config.get_setting(REPAIR_FLAG, False))
+
+
 def test_boc_classify_direction_matches_parser_entry() -> None:
     """`classify_direction` 与 `build_raw_row` 必须同一口径（外部脚本常直接调前者）。
 
