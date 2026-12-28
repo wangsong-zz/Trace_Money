@@ -281,7 +281,7 @@ docs/                PRD.md / ARCHITECTURE.md / QA_REPORT.md（只读）
 - `host` / `port` / `use_ssl`：IMAP 服务器与端口，默认端口 993、SSL 开启。
 - `username`：完整邮箱地址。
 - **授权码**：`PUT /api/mail/config` 写入，`GET /api/mail/config` 只回 `secret_configured`（界面显示「已配置（不回显）」）；留空表示沿用已保存的密文，保存后输入框立即清空。
-- `folder`：监听文件夹，默认 `INBOX`。
+- `folder`：监听文件夹，默认 `INBOX`。（QQ 邮箱「账单 / 邮件归档」是聚合文件夹、IMAP 读不全，拉取不到账单见 [第 11 章常见问题](#11-常见问题faq)。）
 - `mark_as_read`：默认关闭，保持邮件未读。
 - `interval_minutes`：拉取周期，**默认 30 分钟**；也可由 `mail_pull_interval_minutes` / `BILL_ANALYZER_MAIL_PULL_INTERVAL_MINUTES` 覆盖。
 
@@ -340,3 +340,32 @@ docker compose -f docker-compose.build.yml up -d --build    # 必须带 --build�
 - 邮箱自动拉取附件同样支持：ZIP 用 `pyzipper` 解密解压后逐文件交给统一导入管线，PDF 密码透传到解析器；解密失败只影响该文件并在导入结果里给出原因，不中断整批。
 - 「配置中心 → 密码本」（`GET/POST /api/secrets`、`DELETE /api/secrets/{key}`）：值以 **Fernet** 对称加密写入 `data/secrets`，界面与接口只返回 `key` / `configured` / `has_value` / `updated_at`，**绝不明文回显**；保存后输入框立即清空。新增同名 key 覆盖旧密文，删除走二次确认。
 - **备份要求**：主密钥文件 `data/.secret_key`（首次启动自动生成，权限 600）必须与 `data/bill.db` 一起备份，否则加密凭据无法解密；日志文件经 `RedactingFilter` 脱敏（password / token / 授权码 / 已注册密钥值）。整体备份 / 恢复只需停止写入后打包、拷回整个 `data/` 目录。
+
+## 11. 常见问题（FAQ）
+
+### 邮箱连接正常，但「立即拉取」扫描不到账单 / 发现附件 0 个（QQ 邮箱）
+
+**现象**：邮箱配置、测试连接和授权码都正常，拉取日志显示「扫描 1 封 / 发现附件 0 个」，或收件箱扫到几十封却全都没有附件。
+
+**原因**：QQ 邮箱网页版里的「账单」「邮件归档」是服务端的**聚合 / 智能文件夹**，不是真实 IMAP 文件夹。通过 IMAP 连接时只能读到同名的普通文件夹子集（常见表现是网页显示 25 封、IMAP 的 `STATUS` 只返回 `MESSAGES 1`，或网页显示 400+ 封、IMAP 仅 7 封），而且被读到的那封往往只是通知邮件、MIME 里没有可下载附件。系统本身按 IMAP 返回的邮件列表处理，因此只换文件夹名解决不了。
+
+**处理办法**：
+
+1. **新账单**（推荐）：在 QQ 邮箱网页版「设置 → 收信规则」中新增规则，把来自微信支付、支付宝、各银行账单地址的邮件自动移动到**新建的普通文件夹**（如 `账单邮件`，不要使用 QQ 自带的「账单」聚合文件夹）；然后在系统「配置中心 → 邮箱与规则」把「邮件文件夹」改成该普通文件夹（IMAP 中的路径通常是 `其他文件夹/账单邮件`），保存并「立即拉取」。之后新收到的账单即可自动拉取。
+2. **历史账单**：聚合文件夹里的旧邮件 IMAP 拿不到，需在 QQ 邮箱网页版手动下载附件（`.zip/.pdf/.xlsx/.csv`），再到系统「导入中心 → 手动上传」导入。
+3. **验证文件夹是否可读**：可在容器终端执行只读命令查看某文件夹在 IMAP 中的真实邮件数，若 `MESSAGES` 远小于网页显示数量，即说明该文件夹是聚合视图：
+
+   ```bash
+   docker exec -it bill-analyzer python - <<'PY'
+   import imaplib
+   from app.channels import MailService, _encode_mailbox
+   svc = MailService(); cfg = svc._effective(svc._ensure_row())
+   c = imaplib.IMAP4_SSL(cfg["host"], cfg["port"], timeout=60); c.login(cfg["username"], cfg["password"])
+   enc = _encode_mailbox("其他文件夹/账单邮件")
+   print(c.select(enc, readonly=True))
+   print(c.status(enc, "(MESSAGES UNSEEN UIDNEXT)"))
+   c.logout()
+   PY
+   ```
+
+4. **注意**：系统按文件夹名记录已处理 UID（`settings` 表 `mail.processed_uids::<文件夹>`），更换或移动文件夹后若怀疑旧记录挡住重拉，可清掉对应文件夹的已处理记录再拉取；只支持 `.csv/.txt/.xlsx/.xlsm/.pdf/.zip` 附件，图片、`.xls`、`.rar` 及「超大附件 / 云附件」链接会被忽略。
