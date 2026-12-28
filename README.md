@@ -4,6 +4,26 @@
 
 > 硬约束：合并绝不物理删除原始行；原始行、归一化交易、合并视图分层存储；自动合并只改组状态与成员角色并写审计，交易行零写入、可一键撤销。
 
+## 飞牛 fnOS / Docker 一键部署（预构建镜像，无需命令）
+
+镜像由 GitHub Actions（`.github/workflows/docker-publish.yml`）自动构建并推送到 GitHub Container Registry：
+
+- `ghcr.io/wangsong-zz/trace_money:latest` —— 标准版（无 OCR，体积小）
+- `ghcr.io/wangsong-zz/trace_money:ocr` —— 含 OCR 引擎（截图识别）
+
+**飞牛 fnOS（纯界面操作，不需要 SSH）**：
+
+1. 打开飞牛「Docker」→「Compose」→「新增项目」，项目名填 `bill-analyzer`，选择存放路径；
+2. 把仓库根目录 `docker-compose.yml` 的内容粘贴进去（或上传该文件）；
+3. 把 `BILL_ANALYZER_ACCESS_TOKEN` 的默认占位口令 `change-this-token` 改成自己的访问口令；
+4. 点击部署，等待容器 `bill-analyzer` 健康后，浏览器访问 `http://<NAS IP>:8000`。
+
+**其他 Docker 环境（命令行）**：在仓库目录执行 `docker compose up -d`，其余同上。
+
+> **GHCR 包可见性（首次必看）**：本仓库为私有仓库时，首次推送的镜像包默认也是私有的，飞牛拉取会报 401/403。到 GitHub 仓库「Packages」→ 点开 `trace_money` 包 →「Package settings」把 Visibility 改为 **Public**（镜像内包含后端源码，确认可公开即可）；或保持私有并在飞牛的镜像仓库里配置 GitHub 账号凭据。
+>
+> **更新镜像**：推送代码到 `main` 后 Actions 会自动发布新的 `latest`；飞牛 Compose 项目里点「更新 / 重新部署」重新拉取即可，`data/` 数据保留。需要 OCR 时把 compose 里的镜像改为 `:ocr`、`BILL_ANALYZER_DISABLE_OCR` 改为 `"0"` 后部署。
+
 ## 0. 一键安装（新服务器从这里开始）
 
 **一条命令装完**（Linux x86_64，需 root；已安装 Docker 即可，未装见下文「组件安装」）：
@@ -52,7 +72,8 @@ sudo systemctl enable --now docker
 | 模式 | 场景 | 启动命令 | 访问地址 |
 | --- | --- | --- | --- |
 | **A · 一键脚本（推荐，新服务器）** | 生产/小主机部署，一条命令 | `sudo bash install.sh` | `http://<主机IP>:8000` |
-| **A2 · Docker Compose（已有 compose 环境）** | 习惯 compose 管理 | `cp .env.example .env && docker compose up -d --build` | `http://<主机IP>:8000` |
+| **A2 · Docker Compose（预构建镜像，推荐；飞牛 fnOS 首选）** | 直接拉取 GHCR 镜像，无需本地构建 | `docker compose up -d`（或飞牛「Docker → Compose → 新增项目」粘贴 `docker-compose.yml`） | `http://<主机IP>:8000` |
+| **A3 · Docker Compose（源码本地构建）** | 没 ghcr 可达 / 自定义 OCR 构建 | `cp .env.example .env && docker compose -f docker-compose.build.yml up -d --build` | `http://<主机IP>:8000` |
 | **B · Python 本地直跑（已构建前端）** | 无 Docker、单进程托管全部页面 | `cd frontend && npm install && npm run build && cd ..` 然后 `cd backend && python -m uvicorn app.main:app --host 127.0.0.1 --port 8000` | `http://127.0.0.1:8000` |
 | **C · 前后端分离开发** | 改前端时热更新 | 终端1：`cd backend && python -m uvicorn app.main:app --reload --port 8000`；终端2：`cd frontend && npm run dev` | `http://127.0.0.1:5173`（Vite 把 `/api` 代理到 `127.0.0.1:8000`） |
 | **D · 仅后端 API（不构建前端）** | 本机自测 / CI / 接口联调 | `cd backend && python -m uvicorn app.main:app --port 8000`，随后 `curl http://127.0.0.1:8000/api/health` | 静态目录缺失时 `/` 返回**降级提示页**，`/api/*` 完整可用 |
@@ -180,23 +201,53 @@ docker logs -f bill-analyzer               # 启动日志
 - **卸载**：`docker rm -f bill-analyzer && docker rmi bill-analyzer:local`（数据仍在 `data/`，确认不需要后一并删除）。
 - **镜像默认不含 OCR 引擎**，截图走手工录入降级（功能不残缺）；需要截图识别见第 9 章。
 
-### 6.6 使用 Compose 管理（可选）
+### 6.6 使用 Docker Compose 管理（A2 / A3）
 
-若你已有 Docker Compose v2 环境，也可用 compose 方式（根目录 `Dockerfile` 多阶段构建，需要能拉 `node:22-alpine` + `python:3.12-slim`）：
+仓库提供两份 Compose 文件，按场景选用：
+
+**① `docker-compose.yml`（预构建镜像，推荐 / 飞牛 fnOS 首选）**
+
+直接拉取 GHCR 上由 CI 构建好的镜像（`ghcr.io/wangsong-zz/trace_money:latest`），不在本机构建，不需要 `.env` 文件，也不需要 node/pip/apt 源。飞牛 fnOS 的步骤见文首「飞牛 fnOS / Docker 一键部署」；命令行环境：
 
 ```bash
-cp .env.example .env && docker compose up -d --build
+docker compose up -d          # 拉取镜像并启动
+docker compose logs -f bill-analyzer
 ```
 
-数据目录由 `data-init` 容器自动对齐权限。**弱网/受限网络优先用第 0 章的一键脚本**（单镜像、不拉 node）。
+- **访问口令 / 检测参数**：直接改 `docker-compose.yml` 的 `environment`（也可用 `PORT` 环境变量覆盖端口，默认 8000）。
+- **数据与权限**：`./data` 挂载到 `/app/data`，`data-init` 一次性容器把属主对齐到 UID 10001；SELinux Enforcing 宿主机报权限错误时，把挂载改成 `./data:/app/data:z`。
+- **升级**：重新拉取最新镜像后重建（`docker compose pull && docker compose up -d`，飞牛里点「更新 / 重新部署」）；`data/` 保留，数据不丢。
+- **从一键脚本切换**：`docker rm -f bill-analyzer`（保留 `data/` 与 `.env`），在项目目录执行 `docker compose up -d` 即可接管，数据不丢。
+
+**② `docker-compose.build.yml`（源码本地构建，等价 `install.sh`）**
+
+基于单阶段 `Dockerfile.release`（只拉 `python:3.12-slim` 一个基础镜像，不拉 `node`），直接打包仓库内 `frontend/dist`；弱网 / 无法访问 ghcr.io 时更可控：
+
+```bash
+cp .env.example .env           # 编辑 .env：至少设置 BILL_ANALYZER_ACCESS_TOKEN（可用 openssl rand 生成）
+docker compose -f docker-compose.build.yml up -d --build
+```
+
+弱网 / 国内环境在 `.env` 中（或命令行前缀）指定可达的基础镜像与 pip 源后重建：
+
+```ini
+BASE_IMAGE=docker.m.daocloud.io/library/python:3.12-slim
+PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+```
+
+- **端口**：`.env` 的 `PORT`（默认 8000）。
+- **运行配置**：`.env` 通过 `env_file` 整体传入容器（与 `install.sh` 的 `--env-file` 一致），访问口令、OCR 开关、检测参数、PDF 自动恢复等都写在 `.env`；`DATA_DIR` / `STATIC_DIR` 由 compose 固定为容器内 `/app/data`、`/app/static`，`.env` 里给本地直跑用的相对路径不会生效。
+- **运维**：`docker compose -f docker-compose.build.yml logs -f bill-analyzer`、`docker compose -f docker-compose.build.yml down`（只删容器不删 `data/`）。
 
 ## 7. 目录结构
 
 ```
 install.sh           一键安装脚本（新服务器入口，幂等）
 Dockerfile.release   弱网友好的单阶段发布镜像（只拉 python 一个基础镜像，不构建前端）
-Dockerfile           多阶段镜像（开发/Compose 用，含 node 构建前端阶段）
-docker-compose.yml   Compose 部署（含 data-init 权限对齐容器）
+Dockerfile           多阶段镜像（开发用，含 node 构建前端阶段）
+docker-compose.yml       预构建镜像部署（拉取 ghcr.io，飞牛 fnOS / 一键部署用）
+docker-compose.build.yml 源码本地构建部署（等价 install.sh，可传 BASE_IMAGE / PIP_INDEX_URL / ENABLE_OCR）
+.github/workflows/docker-publish.yml  自动构建并推送 latest / ocr 镜像到 GHCR
 backend/app/         FastAPI 应用（config / db / schemas / parsers / services / duplicate / channels / api / main）
 backend/app/duplicate.py   重复检测评分与成组（时间窗口 / 相似度 / 5 项权重 / 同源跨账单精确通道）
 backend/app/channels.py    邮箱 IMAP / Fernet 密码本 / 调度 / OCR Provider 与候选校对
@@ -256,11 +307,13 @@ docs/                PRD.md / ARCHITECTURE.md / QA_REPORT.md（只读）
 
 ### 在 J900（Docker）上持久启用 OCR
 
-**开箱现况**：`Dockerfile` 的构建参数 `ENABLE_OCR` 默认 `0`，镜像只安装 `backend/requirements.txt` 核心依赖，不含 `rapidocr-onnxruntime` / `onnxruntime` / `pytesseract` / `tesseract-ocr`；`docker-compose.yml` 的 `BILL_ANALYZER_DISABLE_OCR` 默认 `1`（1 = 关闭）。因此 J900 默认「无 OCR 引擎」，截图自动降级为手工录入——这是设计内的保守策略，功能并不残缺，手工录入同样能确认入账。
+**开箱现况**：发布镜像 `Dockerfile.release`（`install.sh`、`docker-compose.build.yml` 与 GHCR `latest` 镜像使用）的构建参数 `ENABLE_OCR` 默认 `0`，镜像只安装 `backend/requirements.txt` 核心依赖，不含 `rapidocr-onnxruntime` / `onnxruntime` / `pytesseract` / `tesseract-ocr`；`.env.example` 与 `docker-compose.yml` 的 `BILL_ANALYZER_DISABLE_OCR` 默认 `1`（1 = 关闭）。因此 J900 默认「无 OCR 引擎」，截图自动降级为手工录入——这是设计内的保守策略，功能并不残缺，手工录入同样能确认入账。
 
-**为什么不能只在容器里 pip install**：`docker compose exec bill-analyzer pip install -r /app/requirements-ocr.txt` 只写入运行中容器的可写层，**容器重建 / 镜像更新 / 重新 `up -d --build` 后立即丢失**，不能作为持久方案。
+**为什么不能只在容器里 pip install**：`docker compose exec bill-analyzer pip install -r /app/requirements-ocr.txt` 只写入运行中容器的可写层，**容器重建 / 镜像更新 / 重新 `up -d` 后立即丢失**，不能作为持久方案。
 
-**启用方式：只改 `.env` 两个变量，无需手改 Dockerfile**：
+**启用方式 A · 直接用预构建 OCR 镜像（飞牛 / 预构建部署）**：CI 已额外推送 `ghcr.io/wangsong-zz/trace_money:ocr`（以 `ENABLE_OCR=1` 构建）。把 `docker-compose.yml` 里 `bill-analyzer` 服务的镜像改为 `ghcr.io/wangsong-zz/trace_money:ocr`、`BILL_ANALYZER_DISABLE_OCR` 改为 `"0"`，重新部署即可（`data-init` 用 `:latest` 或 `:ocr` 都可以）。
+
+**启用方式 B · 本地源码构建 OCR 镜像**：只改 `.env` 两个变量，无需手改 Dockerfile：
 
 ```ini
 # .env
@@ -269,12 +322,12 @@ BILL_ANALYZER_DISABLE_OCR=0     # 运行期：允许加载 OCR 引擎
 ```
 
 ```bash
-docker compose up -d --build    # 必须带 --build，构建参数才会生效
+docker compose -f docker-compose.build.yml up -d --build    # 必须带 --build，构建参数才会生效
 ```
 
-`docker-compose.yml` 把 `ENABLE_OCR` 作为 `build.args` 传给 `Dockerfile`：`ENABLE_OCR=1` 时额外安装 `backend/requirements-ocr.txt`，以及 `tesseract-ocr` / `tesseract-ocr-chi-sim`（中文语言包）与 `libgl1` / `libglib2.0-0` 运行时库；`ENABLE_OCR=0` 时这些层完全跳过，镜像保持轻量。**改回 `0` 并重建即可卸载**，不需要编辑任何构建文件。Python 本地直跑（模式 B/C/D）不走该开关，直接 `pip install -r backend/requirements-ocr.txt` 并设 `BILL_ANALYZER_DISABLE_OCR=0` 即可。
+`docker-compose.build.yml` 把 `ENABLE_OCR` 作为 `build.args` 传给 `Dockerfile.release`：`ENABLE_OCR=1` 时额外安装 `backend/requirements-ocr.txt`，以及 `tesseract-ocr` / `tesseract-ocr-chi-sim`（中文语言包）与 `libgl1` / `libglib2.0-0` 运行时库；`ENABLE_OCR=0` 时这些层完全跳过，镜像保持轻量。**改回 `0` 并重建即可卸载**，不需要编辑任何构建文件。Python 本地直跑（模式 B/C/D）不走该开关，直接 `pip install -r backend/requirements-ocr.txt` 并设 `BILL_ANALYZER_DISABLE_OCR=0` 即可。
 
-**启用后自检**：`GET /api/ocr/providers` 的 `available` 应为 `true`（`providers` 列出可用引擎），`GET /api/health` 的 `ocr_available` 应为 `true`。若仍为 `false`，依次排查：① `BILL_ANALYZER_ENABLE_OCR=1` 且执行了 `up -d --build`（`docker compose exec bill-analyzer python -c "import importlib.util; print(importlib.util.find_spec('rapidocr_onnxruntime'))"` 验证依赖是否真的进镜像）；② `BILL_ANALYZER_DISABLE_OCR` 是否为 `0`（compose 默认值是 `1`，`.env` 必须显式覆盖）；③ `OCR_PROVIDER` / `BILL_ANALYZER_OCR_PROVIDER` 是否为 `rapidocr` 或 `tesseract`。
+**启用后自检**：`GET /api/ocr/providers` 的 `available` 应为 `true`（`providers` 列出可用引擎），`GET /api/health` 的 `ocr_available` 应为 `true`。若仍为 `false`，依次排查：① 镜像是否真的带 OCR 依赖（预构建方式用 `:ocr` 标签；自建方式确认 `BILL_ANALYZER_ENABLE_OCR=1` 且执行了 `up -d --build`，并可用 `docker exec bill-analyzer python -c "import importlib.util; print(importlib.util.find_spec('rapidocr_onnxruntime'))"` 验证）；② `BILL_ANALYZER_DISABLE_OCR` 是否为 `0`（默认值是 `1`，必须显式覆盖）；③ `OCR_PROVIDER` / `BILL_ANALYZER_OCR_PROVIDER` 是否为 `rapidocr` 或 `tesseract`。
 
 **资源提醒**：`onnxruntime` 与本地模型会显著增加镜像体积与常驻/峰值内存，J900（x86，≤4GB 内存）建议按需启用、不必默认全开。运行时已有节流：模型懒加载、并发 1、单张 10s 超时、空闲 300s 卸载。不启用 OCR 时截图仍可手工录入并正常入账，其余看板 / 明细 / 导入 / 导出功能完全不受影响。
 

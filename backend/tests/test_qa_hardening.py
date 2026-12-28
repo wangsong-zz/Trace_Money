@@ -149,18 +149,27 @@ def test_record_factory_is_installed_globally() -> None:
 # ---------------------------------------------------------------------------
 def test_docker_ocr_build_switch_is_wired() -> None:
     compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    compose_build = (ROOT / "docker-compose.build.yml").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github" / "workflows" / "docker-publish.yml").read_text(encoding="utf-8")
+    dockerfile = (ROOT / "Dockerfile.release").read_text(encoding="utf-8")
     env_example = (ROOT / ".env.example").read_text(encoding="utf-8")
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
 
-    assert "args:" in compose
-    assert "ENABLE_OCR: ${BILL_ANALYZER_ENABLE_OCR:-0}" in compose
+    # 预构建部署：docker-compose.yml 只拉 ghcr 镜像（latest 标准版 + CI 另推 ocr 版）
+    assert "ghcr.io/wangsong-zz/trace_money:latest" in compose
+    assert "build:" not in compose
+    assert "ghcr.io/wangsong-zz/trace_money:ocr" in workflow
+    assert "ENABLE_OCR=1" in workflow
+    # 本地源码构建：docker-compose.build.yml 把 ENABLE_OCR 传给 Dockerfile.release
+    assert "args:" in compose_build
+    assert "ENABLE_OCR: ${BILL_ANALYZER_ENABLE_OCR:-0}" in compose_build
     assert "ARG ENABLE_OCR=0" in dockerfile
     assert 'if [ "$ENABLE_OCR" = "1" ]' in dockerfile
     assert "requirements-ocr.txt" in dockerfile
     assert "tesseract-ocr-chi-sim" in dockerfile
     assert "BILL_ANALYZER_ENABLE_OCR=0" in env_example
-    assert "docker compose up -d --build" in readme
+    assert "docker compose -f docker-compose.build.yml up -d --build" in readme
+    assert "docker compose up -d" in readme
     # 旧版「手工把两行插进 Dockerfile」的指引已彻底移除
     assert "一次性固化到 Dockerfile" not in readme
     assert "第 23 行" not in readme

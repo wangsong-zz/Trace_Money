@@ -1,0 +1,70 @@
+# Trace_Money / bill-analyzer · 源码本地构建编排（开发 / 离线 / 自定义 OCR 用）
+#
+# 适用于不方便拉取 ghcr.io 预构建镜像、或想自行构建镜像的场景。
+# 日常部署优先用根目录 docker-compose.yml（直接拉取 ghcr.io 预构建镜像）。
+#
+# 用法：
+#   cp .env.example .env
+#   docker compose -f docker-compose.build.yml up -d --build
+#
+# 与 install.sh 等价：使用单阶段 Dockerfile.release，只拉 python:3.12-slim 一个
+# 基础镜像（不拉 node，不现场构建前端，直接打包仓库内 frontend/dist）。
+# 弱网/国内环境在 .env 里指定可达源后再重建：
+#   BASE_IMAGE=docker.m.daocloud.io/library/python:3.12-slim
+#   PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+
+# 两个服务复用同一套构建参数，改一处即可
+x-app-build: &app-build
+  context: .
+  dockerfile: Dockerfile.release
+  args:
+    BASE_IMAGE: ${BASE_IMAGE:-python:3.12-slim}
+    PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+    ENABLE_OCR: ${BILL_ANALYZER_ENABLE_OCR:-0}
+
+services:
+  # 一次性初始化：把宿主机 data/ 属主对齐到容器内 appuser(UID 10001)。
+  data-init:
+    build: *app-build
+    image: bill-analyzer:local
+    container_name: bill-analyzer-data-init
+    user: root
+    volumes:
+      - ./data:/app/data
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["mkdir -p /app/data && chown -R 10001:10001 /app/data"]
+    restart: "no"
+
+  bill-analyzer:
+    build: *app-build
+    image: bill-analyzer:local
+    container_name: bill-analyzer
+    depends_on:
+      data-init:
+        condition: service_completed_successfully
+    ports:
+      - "${PORT:-8000}:8000"
+    volumes:
+      # SELinux 为 Enforcing 的宿主机若报权限错误，改成 ./data:/app/data:z
+      - ./data:/app/data
+    # 运行配置统一来自 .env（与 install.sh 的 --env-file 行为一致），
+    # 包括访问口令、调度/OCR 开关、检测参数、PDF 自动恢复等 BILL_ANALYZER_* 项
+    env_file:
+      - .env
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      # 容器内固定路径；覆盖 .env 中给本地直跑用的 DATA_DIR=./data / STATIC_DIR=./frontend/dist
+      DATA_DIR: /app/data
+      STATIC_DIR: /app/static
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).read()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    restart: unless-stopped

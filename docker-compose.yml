@@ -1,15 +1,21 @@
+# Trace_Money / bill-analyzer · 预构建镜像一键部署（飞牛 fnOS Docker / Compose v2）
+#
+# 镜像来自 GitHub Container Registry，由 GitHub Actions 自动构建推送：
+#   ghcr.io/wangsong-zz/trace_money:latest   标准版（无 OCR，体积小）
+#   ghcr.io/wangsong-zz/trace_money:ocr      含 OCR 引擎（截图识别）
+#
+# 飞牛 fnOS：Docker → Compose → 新增项目 → 粘贴本文件 → 部署（无需 SSH）
+# 命令行：  docker compose up -d
+#
+# 部署前只需改一处：把 BILL_ANALYZER_ACCESS_TOKEN 的默认占位口令改成你自己的随机串。
+# 数据保存在本项目目录的 data/ 下，升级/重建容器不丢失。
+
 services:
   # 一次性初始化：把宿主机 data/ 属主对齐到容器内 appuser(UID 10001)。
   # bind mount 会用宿主机目录覆盖镜像内的 /app/data，镜像里的 chown 对它无效，
   # 故先以 root 跑本容器修正权限，主服务待其成功后再启动。
   data-init:
-    # 复用应用镜像，避免额外拉取第三方 alpine 镜像（弱网环境少一个拉取点）
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        ENABLE_OCR: ${BILL_ANALYZER_ENABLE_OCR:-0}
-    image: bill-analyzer:local
+    image: ghcr.io/wangsong-zz/trace_money:latest
     container_name: bill-analyzer-data-init
     user: root
     volumes:
@@ -19,31 +25,42 @@ services:
     restart: "no"
 
   bill-analyzer:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        ENABLE_OCR: ${BILL_ANALYZER_ENABLE_OCR:-0}
-    image: bill-analyzer:local
+    # 需要截图 OCR 时，把下面镜像改为 ghcr.io/wangsong-zz/trace_money:ocr，并把 BILL_ANALYZER_DISABLE_OCR 改为 "0"
+    image: ghcr.io/wangsong-zz/trace_money:latest
     container_name: bill-analyzer
     depends_on:
       data-init:
         condition: service_completed_successfully
     ports:
-      - "8000:8000"
+      - "${PORT:-8000}:8000"
     volumes:
+      # SELinux 为 Enforcing 的宿主机若报权限错误，改成 ./data:/app/data:z
       - ./data:/app/data
     environment:
-      TZ: ${TZ:-Asia/Shanghai}
+      TZ: Asia/Shanghai
+      # 容器内固定路径
       DATA_DIR: /app/data
       STATIC_DIR: /app/static
-      BILL_ANALYZER_ACCESS_TOKEN: ${BILL_ANALYZER_ACCESS_TOKEN:-}
-      BILL_ANALYZER_DISABLE_SCHEDULER: ${BILL_ANALYZER_DISABLE_SCHEDULER:-0}
-      BILL_ANALYZER_DISABLE_OCR: ${BILL_ANALYZER_DISABLE_OCR:-1}
+      # 访问口令：部署前改成自己的随机串（留空 = 不启用口令，仅限可信内网）
+      BILL_ANALYZER_ACCESS_TOKEN: "${BILL_ANALYZER_ACCESS_TOKEN:-change-this-token}"
+      BILL_ANALYZER_DISABLE_SCHEDULER: "0"
+      # 1 = 关闭 OCR（默认，标准镜像无 OCR 引擎）；改用 :ocr 镜像时改成 "0"
+      BILL_ANALYZER_DISABLE_OCR: "1"
+      # 可选：覆盖 settings 表的检测参数（取消注释生效）
+      # BILL_ANALYZER_TIME_WINDOW_DAYS: "3"
+      # BILL_ANALYZER_SIMILARITY_THRESHOLD: "0.75"
+      # BILL_ANALYZER_MAIL_PULL_INTERVAL_MINUTES: "30"
+      # BILL_ANALYZER_PDF_AUTO_CRACK: "1"
+      # BILL_ANALYZER_PDF_CRACK_MAX_SECONDS: "300"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).read()"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
