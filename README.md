@@ -80,7 +80,7 @@ sudo systemctl enable --now docker
 
 模式 B/C/D 首次运行请先在 `backend/` 下执行 `python -m pip install -r requirements.txt`（可选 OCR：`python -m pip install -r requirements-ocr.txt`）。
 
-> **模式 A / A2 数据目录权限**：`data/` 挂载到容器 `/app/data`，容器内以 `appuser`（UID 10001）运行。一键脚本和 `deploy/install-centos7.sh` 都会自动 `chown -R 10001:10001 data`；compose 路径由 `data-init` 一次性容器自动对齐属主（复用应用镜像，不额外拉第三方镜像）。若手动 `docker run` 跳过这些步骤，需先 `mkdir -p data && chown -R 10001:10001 data`，否则应用反复重启、8000 不监听。
+> **模式 A / A2 数据目录权限**：`data/` 挂载到容器 `/app/data`，应用以 `appuser`（UID 10001）运行。一键脚本和 `deploy/install-centos7.sh` 都会自动 `chown -R 10001:10001 data`；compose 路径只有单个容器，入口脚本启动时先以 root 对齐属主（`chown -R 10001:10001 /app/data`），随后立即降权到 `appuser` 运行 uvicorn。若手动 `docker run` 跳过这些步骤，需先 `mkdir -p data && chown -R 10001:10001 data`，否则应用反复重启、8000 不监听。
 >
 > **前端已随仓库提供**：`frontend/dist/` 已纳入版本控制，安装时不需要 node/npm，也不需要现场 `npm ci && npm run build`。只有在**修改前端源码后**才需要第 2 章的构建命令，且需把新 `dist/` 一并更新到部署目录。
 
@@ -215,7 +215,7 @@ docker compose logs -f bill-analyzer
 ```
 
 - **访问口令 / 检测参数**：直接改 `docker-compose.yml` 的 `environment`（也可用 `PORT` 环境变量覆盖端口，默认 8000）。
-- **数据与权限**：`./data` 挂载到 `/app/data`，`data-init` 一次性容器把属主对齐到 UID 10001；SELinux Enforcing 宿主机报权限错误时，把挂载改成 `./data:/app/data:z`。
+- **数据与权限**：`./data` 挂载到 `/app/data`，服务入口脚本启动时自动把属主对齐到 UID 10001 并降权到 `appuser` 运行，只启动 `bill-analyzer` 一个容器（无需 `data-init`）；SELinux Enforcing 宿主机报权限错误时，把挂载改成 `./data:/app/data:z`。
 - **升级**：重新拉取最新镜像后重建（`docker compose pull && docker compose up -d`，飞牛里点「更新 / 重新部署」）；`data/` 保留，数据不丢。
 - **从一键脚本切换**：`docker rm -f bill-analyzer`（保留 `data/` 与 `.env`），在项目目录执行 `docker compose up -d` 即可接管，数据不丢。
 
@@ -311,7 +311,7 @@ docs/                PRD.md / ARCHITECTURE.md / QA_REPORT.md（只读）
 
 **为什么不能只在容器里 pip install**：`docker compose exec bill-analyzer pip install -r /app/requirements-ocr.txt` 只写入运行中容器的可写层，**容器重建 / 镜像更新 / 重新 `up -d` 后立即丢失**，不能作为持久方案。
 
-**启用方式 A · 直接用预构建 OCR 镜像（飞牛 / 预构建部署）**：CI 已额外推送 `ghcr.io/wangsong-zz/trace_money:ocr`（以 `ENABLE_OCR=1` 构建）。把 `docker-compose.yml` 里 `bill-analyzer` 服务的镜像改为 `ghcr.io/wangsong-zz/trace_money:ocr`、`BILL_ANALYZER_DISABLE_OCR` 改为 `"0"`，重新部署即可（`data-init` 用 `:latest` 或 `:ocr` 都可以）。
+**启用方式 A · 直接用预构建 OCR 镜像（飞牛 / 预构建部署）**：CI 已额外推送 `ghcr.io/wangsong-zz/trace_money:ocr`（以 `ENABLE_OCR=1` 构建）。把 `docker-compose.yml` 里 `bill-analyzer` 服务的镜像改为 `ghcr.io/wangsong-zz/trace_money:ocr`、`BILL_ANALYZER_DISABLE_OCR` 改为 `"0"`，重新部署即可。
 
 **启用方式 B · 本地源码构建 OCR 镜像**：只改 `.env` 两个变量，无需手改 Dockerfile：
 

@@ -7,30 +7,20 @@
 # 飞牛 fnOS：Docker → Compose → 新增项目 → 粘贴本文件 → 部署（无需 SSH）
 # 命令行：  docker compose up -d
 #
+# 只启动一个容器：启动瞬间以 root 修正 ./data 权限并对齐属主(UID 10001)，
+# 随后立即降权到 appuser 运行，无需额外的 data-init 初始化容器。
+#
 # 部署前只需改一处：把 BILL_ANALYZER_ACCESS_TOKEN 的默认占位口令改成你自己的随机串。
 # 数据保存在本项目目录的 data/ 下，升级/重建容器不丢失。
 
 services:
-  # 一次性初始化：把宿主机 data/ 属主对齐到容器内 appuser(UID 10001)。
-  # bind mount 会用宿主机目录覆盖镜像内的 /app/data，镜像里的 chown 对它无效，
-  # 故先以 root 跑本容器修正权限，主服务待其成功后再启动。
-  data-init:
-    image: ghcr.io/wangsong-zz/trace_money:latest
-    container_name: bill-analyzer-data-init
-    user: root
-    volumes:
-      - ./data:/app/data
-    entrypoint: ["/bin/sh", "-c"]
-    command: ["mkdir -p /app/data && chown -R 10001:10001 /app/data"]
-    restart: "no"
-
   bill-analyzer:
     # 需要截图 OCR 时，把下面镜像改为 ghcr.io/wangsong-zz/trace_money:ocr，并把 BILL_ANALYZER_DISABLE_OCR 改为 "0"
     image: ghcr.io/wangsong-zz/trace_money:latest
     container_name: bill-analyzer
-    depends_on:
-      data-init:
-        condition: service_completed_successfully
+    # 仅入口阶段需要 root 去 chown bind mount 进来的 ./data（bind mount 会覆盖镜像内
+    # /app/data 的属主）；入口脚本随后 exec 降权到 appuser(10001)，应用本身不以 root 运行。
+    user: "0:0"
     ports:
       - "${PORT:-8000}:8000"
     volumes:
@@ -52,6 +42,15 @@ services:
       # BILL_ANALYZER_MAIL_PULL_INTERVAL_MINUTES: "30"
       # BILL_ANALYZER_PDF_AUTO_CRACK: "1"
       # BILL_ANALYZER_PDF_CRACK_MAX_SECONDS: "300"
+    # 单容器入口：建目录 → 对齐 /app/data 属主为 10001 → 降权到 appuser 后启动 uvicorn
+    # （等价于原来 data-init + bill-analyzer 两个容器的效果）
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        mkdir -p /app/data /app/data/uploads /app/data/exports /app/data/logs /app/data/models && \
+        chown -R 10001:10001 /app/data && \
+        cd /app && \
+        exec python -c "import os; os.setgroups([]); os.setgid(10001); os.setuid(10001); os.environ['HOME'] = '/home/appuser'; os.execvp('python', ['python', '-m', 'uvicorn', 'app.main:app', '--host', '0.0.0.0', '--port', '8000', '--no-access-log'])"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).read()"]
       interval: 30s

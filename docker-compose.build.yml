@@ -12,36 +12,23 @@
 # 弱网/国内环境在 .env 里指定可达源后再重建：
 #   BASE_IMAGE=docker.m.daocloud.io/library/python:3.12-slim
 #   PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
-
-# 两个服务复用同一套构建参数，改一处即可
-x-app-build: &app-build
-  context: .
-  dockerfile: Dockerfile.release
-  args:
-    BASE_IMAGE: ${BASE_IMAGE:-python:3.12-slim}
-    PIP_INDEX_URL: ${PIP_INDEX_URL:-}
-    ENABLE_OCR: ${BILL_ANALYZER_ENABLE_OCR:-0}
+#
+# 只启动一个容器：入口脚本先以 root 对齐 ./data 属主(UID 10001)，再降权到 appuser 运行。
 
 services:
-  # 一次性初始化：把宿主机 data/ 属主对齐到容器内 appuser(UID 10001)。
-  data-init:
-    build: *app-build
-    image: bill-analyzer:local
-    container_name: bill-analyzer-data-init
-    user: root
-    volumes:
-      - ./data:/app/data
-    entrypoint: ["/bin/sh", "-c"]
-    command: ["mkdir -p /app/data && chown -R 10001:10001 /app/data"]
-    restart: "no"
-
   bill-analyzer:
-    build: *app-build
+    build:
+      context: .
+      dockerfile: Dockerfile.release
+      args:
+        BASE_IMAGE: ${BASE_IMAGE:-python:3.12-slim}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+        ENABLE_OCR: ${BILL_ANALYZER_ENABLE_OCR:-0}
     image: bill-analyzer:local
     container_name: bill-analyzer
-    depends_on:
-      data-init:
-        condition: service_completed_successfully
+    # 仅入口阶段需要 root 去 chown bind mount 进来的 ./data（bind mount 会覆盖镜像内
+    # /app/data 的属主）；入口脚本随后 exec 降权到 appuser(10001)，应用本身不以 root 运行。
+    user: "0:0"
     ports:
       - "${PORT:-8000}:8000"
     volumes:
@@ -56,6 +43,14 @@ services:
       # 容器内固定路径；覆盖 .env 中给本地直跑用的 DATA_DIR=./data / STATIC_DIR=./frontend/dist
       DATA_DIR: /app/data
       STATIC_DIR: /app/static
+    # 单容器入口：建目录 → 对齐 /app/data 属主为 10001 → 降权到 appuser 后启动 uvicorn
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        mkdir -p /app/data /app/data/uploads /app/data/exports /app/data/logs /app/data/models && \
+        chown -R 10001:10001 /app/data && \
+        cd /app && \
+        exec python -c "import os; os.setgroups([]); os.setgid(10001); os.setuid(10001); os.environ['HOME'] = '/home/appuser'; os.execvp('python', ['python', '-m', 'uvicorn', 'app.main:app', '--host', '0.0.0.0', '--port', '8000', '--no-access-log'])"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).read()"]
       interval: 30s
