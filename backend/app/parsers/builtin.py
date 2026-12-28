@@ -16,6 +16,7 @@ from typing import Any, Callable, Sequence
 
 from app.parsers import ParseContext, register, source_text_probe
 from app.parsers.common import (
+    SELF_TRANSFER_MARKER,
     ParseError,
     build_raw_row,
     clean_text,
@@ -212,9 +213,7 @@ _BOC_TIME_CELL: str = "记账时间"
 _BOC_TIME_HEADER: str = "交易时间"  # 合并后改写成的表头，命中 occurred_at 别名
 _BOC_TITLE_CELL: str = "附言"  # 就是交易摘要 title
 _BOC_COUNTERPARTY_CELL: str = "对方账户名"  # 就是 merchant
-_BOC_AMOUNT_CELL: str = "金额"  # 负数才可能是被误判的支出
-# 银行流水的负数可能写成 ASCII 或全角减号
-_BOC_DEBIT_RE: re.Pattern[str] = re.compile(r"^[-－﹣]")
+_BOC_AMOUNT_CELL: str = "金额"  # 用于补齐短行，避免随后的列越界
 _BOC_DATE_RE: re.Pattern[str] = re.compile(r"^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}$")
 _BOC_TIME_RE: re.Pattern[str] = re.compile(r"^(\d{1,2}):(\d{2})(?::(\d{2}))?$")
 # 银行流水用 '-----' / '———' 表示"该字段无值"，不是内容
@@ -222,7 +221,22 @@ _BOC_PLACEHOLDER_RE: re.Pattern[str] = re.compile(r"^[-‐‑‒–—―─━_
 _CJK_RE: re.Pattern[str] = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 # 流水首页的「客户姓名： 示例用户」——持卡人本人，用于识别「本人账户互转」
 _BOC_HOLDER_RE: re.Pattern[str] = re.compile(r"客户姓名[:：]\s*([\u4e00-\u9fa5·]{2,6})")
-_BOC_SELF_TRANSFER_TITLE: str = "本人账户互转"
+_BOC_SELF_TRANSFER_TITLE: str = SELF_TRANSFER_MARKER
+
+
+def mark_self_transfer_title(title: str, holder_name: str = "") -> str:
+    """给「本人账户互转」行的摘要打标记（保留原始附言，不丢证据链）。
+
+    * 附言为空 / 只有持卡人姓名 / 已是标记 -> 直接写 ``本人账户互转``；
+    * 已有其他附言（如「转账」「支付宝余额提现」）-> 追加 ``（本人账户互转）``；
+    * 已带标记的不重复追加（幂等，历史数据修复可反复调用）。
+    """
+    original = str(title or "").strip()
+    if original in ("", holder_name, _BOC_SELF_TRANSFER_TITLE):
+        return _BOC_SELF_TRANSFER_TITLE
+    if _BOC_SELF_TRANSFER_TITLE in original:
+        return original
+    return f"{original}（{_BOC_SELF_TRANSFER_TITLE}）"
 
 
 def _boc_holder_name(path: Path, password: str = "") -> str:
@@ -268,9 +282,11 @@ def _normalize_boc_pdf_rows(
     2. 单元格内的换行合并成一行、``-------------------`` 等占位符清空；
     3. 每页都会重复出现的**表头行**清空——否则会被当成数据行产生一堆 ROW_SKIPPED；
     4. 每页顶部的「借方发生数 / 贷方发生数 / 行数」等说明行（首列不是日期）清空；
-    5. ``holder_name`` 非空时，把 ``对方账户名 == 持卡人姓名`` 的行摘要改写成
-       ``本人账户互转``——这类行交易类型是「无卡支付」、附言被占位符吃掉，
-       靠关键词一个也命不中，会把本人账户互转算成消费支出。
+    5. ``holder_name`` 非空时，给 ``对方账户名 == 持卡人姓名`` 的行摘要打上
+       ``本人账户互转`` 标记（原有附言保留）：负数行若不标记会被当成消费支出
+       （交易类型是「无卡支付」、附言被占位符吃掉，靠关键词命不中）；**正数行**
+       若不标记会被银行符号口径一律算成收入，把钱从自己另一个账户转入误计为收入。
+       抽不到持卡人姓名时整条规则不启用（不能按「像人名」去猜）。
 
     清空（而不是删除）是为了让 ``source_row_no`` 仍然对应 PDF 里的原始行号。
     """
@@ -314,16 +330,11 @@ def _normalize_boc_pdf_rows(
             row.append("")
         row[date_col] = stamp
         if holder_name and counterparty_col >= 0 and title_col >= 0:
-            # 只改**负数**行：正数行（工资 / 余额提现回卡）本来就判 income，
-            # 改写摘要反而会把「余额提现」「转账」这些证据抹掉。
-            outgoing = amount_col < 0 or bool(_BOC_DEBIT_RE.match(row[amount_col].strip()))
-            if outgoing and row[counterparty_col].strip() == holder_name:
-                original_title = row[title_col].strip()
-                if original_title in ("", holder_name):
-                    row[title_col] = _BOC_SELF_TRANSFER_TITLE
-                else:
-                    # 附言有内容时保留原文，只挂标记后缀，不丢证据链
-                    row[title_col] = f"{original_title}（{_BOC_SELF_TRANSFER_TITLE}）"
+            # 正负双向都标记：本人账户互转不是收入也不是消费。正数行（从自己另一个
+            # 银行账户转入）以前被符号口径一律判 income，会把资金搬移算成收入；
+            # 负数行（转去自己的账户）若不标记则会被当成消费支出。
+            if row[counterparty_col].strip() == holder_name:
+                row[title_col] = mark_self_transfer_title(row[title_col], holder_name)
         normalized.append(row)
     return normalized
 
@@ -337,9 +348,10 @@ def parse_boc(path: Path, ctx: ParseContext | None = None) -> ParseResult:
 
     方向口径（``bank_statement_symbol=True``）：**符号优先于渠道词**——
     「跨行转账」只是渠道，工资 / 奖金挂在其下也是真实收入；负数且语义为
-    还款 / 提现 / 充值 / 转账时才保持 ``neutral``。另外两类「假支出」在解析阶段
-    就清洗掉：``对方账户名 == 持卡人姓名``（本人账户互转，摘要改写为
-    ``本人账户互转``）与 ``对方账户名 == 支付渠道``（充值到支付宝 / 财付通）。
+    还款 / 提现 / 充值 / 转账时才保持 ``neutral``。解析阶段还识别两类资金搬移：
+    ``对方账户名 == 持卡人姓名``（本人账户互转）无论正负都打 ``本人账户互转``
+    标记并归 ``neutral/转账``——正数是从自己另一个账户转入，不是收入；
+    ``对方账户名 == 支付渠道``（负数充值到支付宝 / 财付通）归 ``neutral/转账``。
 
     没有交易流水号列，故 ``raw_serial_no`` 为 None，幂等只依赖文件 SHA-256。
     """

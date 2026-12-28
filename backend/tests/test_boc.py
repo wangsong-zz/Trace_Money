@@ -186,7 +186,7 @@ def test_boc_self_transfer_and_channel_recharge_are_neutral() -> None:
 
 
 def test_boc_holder_name_extraction_and_scoped_rewrite() -> None:
-    """持卡人姓名从首页文本抽；抽不到就不启用；只改负数行；别人姓名仍是支出。"""
+    """持卡人姓名从首页文本抽；抽不到就不启用；正负双向都标记；别人姓名不改。"""
     from app.parsers.builtin import _boc_holder_name, _normalize_boc_pdf_rows
 
     assert _boc_holder_name(BOC_PDF) == "示例用户"
@@ -198,10 +198,10 @@ def test_boc_holder_name_extraction_and_scoped_rewrite() -> None:
               "渠道", "网点名称", "附言", "对方账户名", "对方卡号/账号", "对方开户行"]
     rows = [
         list(header),
-        # 负数 + 对方是自己 -> 摘要改写成「本人账户互转」
+        # 负数 + 对方是自己 -> 摘要标记为「本人账户互转」
         ["2026-10-21", "08:00:00", "人民币", "-4,000.00", "1,000.00", "无卡支付",
          "线上", "", "", "示例用户", "6214", ""],
-        # 正数 + 对方是自己 -> 收入口径不受影响，摘要原样保留（不抹掉「提现」证据）
+        # 正数 + 对方是自己 -> 同样标记（保留原始附言），方向改判为 neutral/转账
         ["2026-10-20", "08:00:00", "人民币", "1,340.56", "5,000.00", "网上快捷提现",
          "线上", "", "支付宝余额提现", "示例用户", "6214", ""],
         # 负数 + 对方是**别人** -> 人情往来是真实支出，不能改
@@ -210,11 +210,93 @@ def test_boc_holder_name_extraction_and_scoped_rewrite() -> None:
     ]
     on = _normalize_boc_pdf_rows(rows, BOC_PDF, "示例用户")
     assert on[1][8] == "本人账户互转"
-    assert on[2][8] == "支付宝余额提现", "正数行的原始附言必须保留"
+    assert on[2][8] == "支付宝余额提现（本人账户互转）", "正数行也要标记，同时保留原始附言"
     assert on[3][8] == "", "别人的姓名不触发改写（第 3 行附言本来就是空占位符）"
     # 不传持卡人姓名 -> 一行都不改
     off = _normalize_boc_pdf_rows(rows, BOC_PDF)
     assert off[1][8] == "" and off[2][8] == "支付宝余额提现" and off[3][8] == ""
+
+
+def test_boc_inbound_self_transfer_is_neutral_not_income() -> None:
+    """本人账户正数转入（如 +1348 王朦/转账）不是收入：应归 neutral/转账。"""
+    from app.parsers.builtin import _normalize_boc_pdf_rows
+    from app.parsers.common import build_raw_row, classify_direction, header_map
+
+    header = ["记账日期", "记账时间", "币别", "金额", "余额", "交易名称",
+              "渠道", "网点名称", "附言", "对方账户名", "对方卡号/账号", "对方开户行"]
+    rows = [
+        list(header),
+        # 模拟从自己另一银行账户转入：正数 + 对方 == 持卡人 + 附言「转账」
+        ["2026-12-18", "21:07:00", "人民币", "1,348.00", "6,000.00", "无卡支付",
+         "线上", "", "转账", "示例用户", "6214", ""],
+    ]
+    normalized_rows = _normalize_boc_pdf_rows(rows, BOC_PDF, "示例用户")
+    assert normalized_rows[1][8] == "转账（本人账户互转）"
+    mapping = header_map(normalized_rows[0])
+    raw = build_raw_row(
+        "boc", 2, mapping, normalized_rows[1],
+        amount_sign_means_direction=True, unsigned_means_income=True,
+        bank_statement_symbol=True, header_row=normalized_rows[0],
+    )
+    assert (raw.direction, raw.category) == ("neutral", "转账")
+    assert raw.amount_cent == 134800
+    assert raw.title == "转账（本人账户互转）"
+
+    # 直接调 classify_direction 也同一口径；无标记的正数转账仍按收入（不误伤工资）
+    assert classify_direction(
+        "", "无卡支付", "转账（本人账户互转）", "示例用户",
+        amount_raw="1348.00", bank_statement_symbol=True,
+    )[:2] == ("neutral", "转账")
+    assert classify_direction(
+        "", "跨行转账", "转账", "示例丁",
+        amount_raw="1348.00", bank_statement_symbol=True,
+    )[:2] == ("income", "收入")
+
+
+def test_repair_legacy_boc_self_transfer_income(repo) -> None:
+    """历史收入行修复：旧版本把本人互转正数行记成 income，启动修复应改判 neutral。"""
+    import shutil
+
+    from app.self_transfer import repair_legacy_self_transfers
+
+    uploads = config.uploads_dir()
+    shutil.copy(BOC_PDF, uploads / "boc_statement.pdf")  # 首页持卡人 = 示例用户
+
+    def insert_txn(connection, import_id: int, row_no: int, direction: str,
+                   merchant: str, title: str, category: str) -> int:
+        raw_id = connection.execute(
+            "INSERT INTO raw_transactions (import_id, source, source_row_no, created_at) "
+            "VALUES (?, 'boc', ?, 'x')",
+            (import_id, row_no),
+        ).lastrowid
+        return connection.execute(
+            "INSERT INTO transactions (raw_id, import_id, occurred_at, occurred_ts, "
+            "occurred_date, amount_cent, direction, merchant, title, source, category, "
+            "created_at, updated_at) "
+            "VALUES (?, ?, '2026-12-18T21:07:00+08:00', 1766063220, '2026-12-18', 134800, "
+            "?, ?, ?, 'boc', ?, 'x', 'x')",
+            (raw_id, import_id, direction, merchant, title, category),
+        ).lastrowid
+
+    with repo.transaction() as connection:
+        import_id = connection.execute(
+            "INSERT INTO imports (channel, file_name, file_hash, status, created_at) "
+            "VALUES ('file', 'boc_statement.pdf', 'hash-boc-repair', 'success', 'x')"
+        ).lastrowid
+        legacy = insert_txn(connection, import_id, 1, "income", "示例用户", "转账", "收入")
+        refund = insert_txn(connection, import_id, 2, "income", "示例用户", "退款", "退款")
+        other = insert_txn(connection, import_id, 3, "income", "示例丁", "转账", "收入")
+        expense = insert_txn(connection, import_id, 4, "expense", "示例用户", "转账", "其他")
+
+    assert repair_legacy_self_transfers(repo) == 1
+    fixed = repo.query_one("SELECT direction, category, title FROM transactions WHERE id = ?", (legacy,))
+    assert fixed == {"direction": "neutral", "category": "转账", "title": "转账（本人账户互转）"}
+    for txn_id in (refund, other, expense):
+        row = repo.query_one("SELECT direction FROM transactions WHERE id = ?", (txn_id,))
+        assert row["direction"] in ("income", "expense")
+    assert repo.scalar("SELECT COUNT(*) FROM merge_audits WHERE actor = 'system'") == 1
+    # 幂等：第二次启动不再重复修复
+    assert repair_legacy_self_transfers(repo) == 0
 
 
 def test_boc_classify_direction_matches_parser_entry() -> None:
@@ -264,6 +346,11 @@ def test_boc_classify_direction_matches_parser_entry() -> None:
     assert classify_direction(
         "", "网上快捷提现", "支付宝", "支付宝", amount_raw="1,340.56", bank_statement_symbol=True
     )[0] == "income"
+    # 唯一例外：带「本人账户互转」标记的正数行 -> neutral/转账（不是收入）
+    assert classify_direction(
+        "", "无卡支付", "转账（本人账户互转）", "示例用户",
+        amount_raw="1348.00", bank_statement_symbol=True,
+    )[:2] == ("neutral", "转账")
 
 
 def test_boc_normalizer_clears_repeated_header_and_summary_rows() -> None:

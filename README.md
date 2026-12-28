@@ -106,7 +106,7 @@ npm run dev            # 模式 C
 - 所有统计与导出只读取视图 **`v_effective_transactions`**：`is_deleted=0`、`is_revoked=0`、`direction != 'neutral'`。
 - `merged` 组只取 `representative_txn_id` 代表行（其余成员仍完整保存在 `transactions` 与 `raw_transactions` 中，可逐条追溯）。
 - 金额恒为正数（DB `amount_cent` 整数分；API `amount` 为元字符串 2 位小数），收支方向由独立字段 `direction ∈ {expense, income, neutral}` 表达。
-- `neutral`（还款、转账、账户内互转）**不计入**总收支、占比分母，**不参与**重复检测。
+- `neutral`（还款、转账、账户内互转；含**本人名下银行账户之间互转的正数转入**，如中行流水里对方账户名 == 持卡人姓名的转账）**不计入**总收支、占比分母，**不参与**重复检测。
 - 退款归一为 `direction=income` 且 `category=退款`；原始方向保留在 `raw_transactions.original_direction` 与 `raw_payload`。
 - 合并只改组状态并写审计，**绝不物理删除原始行**；撤销后统计口径恢复。
 - **自动合并硬条件**（开关 `auto_merge_same_store`，默认开启）：同一天 + 同一家店 + 相同金额 + 同一收支方向 + 每来源最多一条 + 每条成员出自两份不同账单（`import_id` 两两不同）+ 两边都有精确时刻时相差 ≤2 分钟。信用卡对账单常只有记账日期（归一化成 `T00:00:00` 占位），此时跳过时间判定、由「同一自然日」兜底。渠道镜像另有「严格 1:1」硬约束：同一条银行流水若同日同额匹配到 ≥2 条明细（无论商户名是否相同、间隔多久，如一条银行流水配到两条同商户的哈啰出行/铁路12306/济南地铁明细），判定为歧义、所有相关镜像边一律不成组——一笔银行支付只对应一条渠道明细，避免把两笔独立消费绑成待审核组。可用 `POST /api/duplicates/auto-merge`（`dry_run` 试算）手动触发；撤销后写抑制对，不会被下一轮扫描重新合上。

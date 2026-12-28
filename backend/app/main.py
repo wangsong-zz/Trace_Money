@@ -105,6 +105,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     config.install_logging()
     db.init_database()
     LOGGER.info("数据库就绪：%s（schema v%s）", config.db_path(), db.SCHEMA_VERSION)
+    # 一次性修复历史数据：旧版本把中行「本人账户互转」的正数转入记成了收入
+    try:
+        from app.self_transfer import repair_legacy_self_transfers
+
+        repair_legacy_self_transfers()
+    except Exception as exc:  # 修复失败绝不影响主服务启动
+        LOGGER.warning("历史本人账户互转修复失败（已跳过）：%s", exc)
 
     store: access.AccessCredentialStore | None = getattr(app.state, "access_store", None)
     guard: config.AccessGuard | None = getattr(app.state, "access_guard", None)

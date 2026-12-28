@@ -90,7 +90,14 @@ TRANSFER_KEYWORDS: tuple[str, ...] = ("转账", "互转", "账户间", "提现",
 # 银行流水里「资金搬移」类语义（还款 / 提现 / 充值 / 转账 / 本人账户互转）：
 # 只是钱在自己名下挪位置，不改变收支总量。仅当方向为**负数**（钱出去）时保持 neutral；
 # 正数（工资、奖金、别人转入、余额提现回卡）是真金白银流入，必须记 income。
+# 唯一例外是显式打了「本人账户互转」标记的行（对方账户名 == 持卡人姓名，见
+# parsers/builtin.py 的 _normalize_boc_pdf_rows）：正数也是自己另一个账户转入，
+# 不是收入，正负双向都归 neutral/转账。
 BANK_MOVEMENT_KEYWORDS: tuple[str, ...] = ("还款", "提现", "充值", "转账", "互转", "账户间")
+
+# 本人账户互转标记：中行流水解析时当「对方账户名 == 持卡人姓名」写进摘要（title），
+# 方向判定据此把**正数转入**也判成 neutral/转账，避免把自己名下账户互转算成收入。
+SELF_TRANSFER_MARKER: str = "本人账户互转"
 
 # 支付渠道本身作为「对方账户名」时（中行流水里就是 ``支付宝`` / ``财付通`` 这几个字），
 # 语义是「从银行卡充值到支付账户」，属于自己名下搬钱。注意必须**整串相等**：
@@ -557,7 +564,8 @@ def classify_direction(
 
     Returns:
         ``(direction, category, is_refund)``；退款归 ``income/退款``，
-        还款 / 转账归 ``neutral``，其余按原始收/支字段与关键词分类。
+        还款 / 转账归 ``neutral``，本人账户互转（含正数转入）归 ``neutral/转账``，
+        其余按原始收/支字段与关键词分类。
     """
     blob = f"{raw_direction} {type_text} {title} {merchant}".lower()
     if any(keyword in blob for keyword in REFUND_KEYWORDS):
@@ -596,10 +604,14 @@ def _bank_statement_direction(
     title: str,
     merchant: str,
 ) -> tuple[str, str]:
-    """银行流水（中国银行）的方向判定：金额符号 > 渠道词 > 对方是否支付渠道。
+    """银行流水（中国银行）的方向判定：本人互转标记 > 金额符号 > 渠道词 > 对方是否支付渠道。
 
     规则优先级：
 
+    0. **带「本人账户互转」标记 = 本人名下账户互转**：不论金额正负都归
+       ``neutral/转账``——正数是从自己另一个银行账户转入，不是收入；
+       标记由解析预处理在 ``对方账户名 == 持卡人姓名`` 时写入，不能只靠人名或
+       「转账」关键词猜（会把工资 / 跨行转账收入吞掉）；
     1. **正数（不带 ``-``）= 收入**：工资 / 月薪 / 奖金 / 他人转入 / 余额提现回卡，
        哪怕交易类型写着「跨行转账」「网上快捷提现」也是真金白银的流入；
     2. **负数且语义是资金搬移**（还款 / 提现 / 充值 / 转账 / 本人账户互转）= 保持
@@ -611,11 +623,13 @@ def _bank_statement_direction(
     Returns:
         ``(direction, category)``；退款行不会走到这里（调用方已用 ``is_refund`` 短路）。
     """
+    movement = f"{type_text} {title} {merchant}"
+    if SELF_TRANSFER_MARKER in movement:
+        return Direction.NEUTRAL.value, Category.TRANSFER.value
     sign_text = unicodedata.normalize("NFKC", amount_raw).strip()
     if not sign_text.startswith("-"):
         return Direction.INCOME.value, Category.INCOME.value
     if direction == Direction.NEUTRAL.value:
-        movement = f"{type_text} {title} {merchant}"
         if any(keyword in movement for keyword in BANK_MOVEMENT_KEYWORDS):
             return Direction.NEUTRAL.value, category
     # 支付渠道充值：流水里交易类型是「网上快捷支付」、附言被占位符吃掉，
@@ -646,7 +660,8 @@ def build_raw_row(
             银行账户流水只用 ``-`` 表示支出）。仅在 ``amount_sign_means_direction``
             同时为 True 且金额确实不带符号时生效。
         bank_statement_symbol: **银行流水口径**（目前仅中国银行传 True）：金额符号的
-            优先级高于「跨行转账」这类渠道词。正数一律 ``income``；负数若语义是
+            优先级高于「跨行转账」这类渠道词。正数一律 ``income``（唯一例外是
+            带「本人账户互转」标记的行 -> ``neutral/转账``）；负数若语义是
             还款 / 提现 / 充值 / 转账（钱在自己名下搬位置）保持 ``neutral``，
             其余按 ``expense`` 处理。退款始终 ``income/退款``。
     """
@@ -669,6 +684,7 @@ def build_raw_row(
     # 银行流水口径：符号的优先级高于「跨行转账」这类**渠道词**。
     # 中行的「跨行转账」只是转账渠道，工资 / 奖金 / 别人转入都挂在它下面，
     # 一律按文本里的「转账」判 neutral 会把真实收入全部吞掉。
+    # 例外：本人账户互转（正负双向）由 classify_direction 按标记判 neutral/转账，
     # 该口径收在 classify_direction 里，外部脚本直接调它也能得到同样的结论。
     use_bank_symbol = bool(bank_statement_symbol and amount_sign_means_direction)
     direction, category, is_refund = classify_direction(
