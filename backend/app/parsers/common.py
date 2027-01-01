@@ -88,12 +88,17 @@ NEUTRAL_KEYWORDS: tuple[str, ...] = (
 REPAYMENT_KEYWORDS: tuple[str, ...] = ("还款", "分期还款", "账单分期", "借呗", "花呗还款", "自动还款")
 TRANSFER_KEYWORDS: tuple[str, ...] = ("转账", "互转", "账户间", "提现", "充值", "余额宝", "零钱通")
 # 银行流水里「资金搬移」类语义（还款 / 提现 / 充值 / 转账 / 本人账户互转）：
-# 只是钱在自己名下挪位置，不改变收支总量。仅当方向为**负数**（钱出去）时保持 neutral；
-# 正数（工资、奖金、别人转入、余额提现回卡）是真金白银流入，必须记 income。
-# 唯一例外是显式打了「本人账户互转」标记的行（对方账户名 == 持卡人姓名，见
-# parsers/builtin.py 的 _normalize_boc_pdf_rows）：正数也是自己另一个账户转入，
-# 不是收入，正负双向都归 neutral/转账。
+# 只是钱在自己名下挪位置，不改变收支总量。方向为**负数**（钱出去）时保持 neutral；
+# 正数默认是收入（工资、奖金、别人转入），但两类例外也归 neutral/转账：
+#   ① 显式打了「本人账户互转」标记的行（对方账户名 == 持卡人姓名，见
+#      parsers/builtin.py 的 _normalize_boc_pdf_rows）：自己另一个银行账户转入；
+#   ② 支付账户提现回卡（支付宝 / 微信钱包 → 本人银行卡），见
+#      :func:`is_wallet_withdrawal`：正数摘要/类型带「提现」或对方就是钱包渠道本身。
 BANK_MOVEMENT_KEYWORDS: tuple[str, ...] = ("还款", "提现", "充值", "转账", "互转", "账户间")
+
+# 钱包类支付渠道：正数回卡时仅凭「对方账户名 == 渠道」判提现的白名单。
+# 云闪付 / 银联是卡组织通道，正数入账可能是他人转账或补贴，不在此列（宁可漏判收入）。
+WALLET_CHANNEL_MERCHANTS: tuple[str, ...] = ("支付宝", "财付通", "微信", "微信支付")
 
 # 本人账户互转标记：中行流水解析时当「对方账户名 == 持卡人姓名」写进摘要（title），
 # 方向判定据此把**正数转入**也判成 neutral/转账，避免把自己名下账户互转算成收入。
@@ -596,6 +601,24 @@ def _is_payment_channel_merchant(merchant: str) -> bool:
     return strip_channel_prefix(str(merchant or "")).strip() in PAYMENT_CHANNEL_MERCHANTS
 
 
+def _is_wallet_channel_merchant(merchant: str) -> bool:
+    """``merchant`` 剥掉渠道前缀后是否恰好是钱包类支付渠道（支付宝 / 财付通 / 微信）。"""
+    return strip_channel_prefix(str(merchant or "")).strip() in WALLET_CHANNEL_MERCHANTS
+
+
+def is_wallet_withdrawal(merchant: str, *texts: str) -> bool:
+    """是否属于「支付账户提现回卡」（本人支付宝 / 微信钱包 → 本人银行卡）。
+
+    命中任一条件：对方账户名就是钱包渠道本身（``支付宝`` / ``财付通`` …），
+    或交易类型 / 摘要中出现「提现」（如「支付宝余额提现」「网上快捷提现」）。
+    银行流水里这类行金额是**正数**，但只是把自家支付账户的钱搬回银行卡，
+    不是收入；负数方向（卡 → 支付账户充值）早已由 ``_is_payment_channel_merchant`` 判 neutral。
+    注意不能按「包含支付宝/微信」判：``支付宝-示例地铁`` 是真实消费。
+    """
+    movement = " ".join(str(part or "") for part in (*texts, merchant))
+    return _is_wallet_channel_merchant(merchant) or "提现" in movement
+
+
 def _bank_statement_direction(
     direction: str,
     category: str,
@@ -604,16 +627,17 @@ def _bank_statement_direction(
     title: str,
     merchant: str,
 ) -> tuple[str, str]:
-    """银行流水（中国银行）的方向判定：本人互转标记 > 金额符号 > 渠道词 > 对方是否支付渠道。
+    """银行流水（中国银行）的方向判定：本人互转标记 / 支付账户提现 > 金额符号 > 渠道词 > 对方是否支付渠道。
 
     规则优先级：
 
-    0. **带「本人账户互转」标记 = 本人名下账户互转**：不论金额正负都归
-       ``neutral/转账``——正数是从自己另一个银行账户转入，不是收入；
-       标记由解析预处理在 ``对方账户名 == 持卡人姓名`` 时写入，不能只靠人名或
-       「转账」关键词猜（会把工资 / 跨行转账收入吞掉）；
-    1. **正数（不带 ``-``）= 收入**：工资 / 月薪 / 奖金 / 他人转入 / 余额提现回卡，
-       哪怕交易类型写着「跨行转账」「网上快捷提现」也是真金白银的流入；
+    0. **带「本人账户互转」标记 = 本人名下银行账户互转**：不论金额正负都归
+       ``neutral/转账``；标记由解析预处理在 ``对方账户名 == 持卡人姓名`` 时写入，
+       不能只靠人名或「转账」关键词猜（会把工资 / 跨行转账收入吞掉）；
+    1. **正数（不带 ``-``）= 收入**（工资 / 月薪 / 奖金 / 他人转入），**除非**是
+       支付账户提现回卡：对方账户名就是钱包渠道本身（``支付宝`` / ``财付通`` …）
+       或交易类型 / 摘要里带「提现」（支付宝余额提现 / 微信零钱提现 / 网上快捷提现）
+       → ``neutral/转账``。人民币在自己支付宝 / 微信钱包与银行卡之间搬动，不是收入；
     2. **负数且语义是资金搬移**（还款 / 提现 / 充值 / 转账 / 本人账户互转）= 保持
        ``neutral``：钱只是在自己名下换了位置，计进支出会虚增消费；
     3. **负数且对方账户就是支付渠道本身**（``支付宝`` / ``财付通`` 等）= 从卡里
@@ -628,6 +652,8 @@ def _bank_statement_direction(
         return Direction.NEUTRAL.value, Category.TRANSFER.value
     sign_text = unicodedata.normalize("NFKC", amount_raw).strip()
     if not sign_text.startswith("-"):
+        if is_wallet_withdrawal(merchant, type_text, title):
+            return Direction.NEUTRAL.value, Category.TRANSFER.value
         return Direction.INCOME.value, Category.INCOME.value
     if direction == Direction.NEUTRAL.value:
         if any(keyword in movement for keyword in BANK_MOVEMENT_KEYWORDS):
@@ -660,8 +686,9 @@ def build_raw_row(
             银行账户流水只用 ``-`` 表示支出）。仅在 ``amount_sign_means_direction``
             同时为 True 且金额确实不带符号时生效。
         bank_statement_symbol: **银行流水口径**（目前仅中国银行传 True）：金额符号的
-            优先级高于「跨行转账」这类渠道词。正数一律 ``income``（唯一例外是
-            带「本人账户互转」标记的行 -> ``neutral/转账``）；负数若语义是
+            优先级高于「跨行转账」这类渠道词。正数一律 ``income``（例外：带
+            「本人账户互转」标记的行，以及支付账户提现回卡——对方是钱包渠道或
+            摘要/类型带「提现」——均 ``neutral/转账``）；负数若语义是
             还款 / 提现 / 充值 / 转账（钱在自己名下搬位置）保持 ``neutral``，
             其余按 ``expense`` 处理。退款始终 ``income/退款``。
     """

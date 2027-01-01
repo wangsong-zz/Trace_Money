@@ -150,9 +150,10 @@ def test_boc_symbol_beats_channel_words() -> None:
     # 信用卡还款：负数 + 资金搬移语义 -> 仍是 neutral/还款
     repayment = rows["2026-09-09"]
     assert (repayment.direction, repayment.category) == ("neutral", "还款")
-    # 余额提现回卡：文字含「提现」但金额为正 -> 仍算收入（白名单只对负数生效）
+    # 支付宝余额提现回卡：摘要含「提现」的正数 -> 支付账户提现，neutral/转账（不是收入）
     withdrawal = rows["2026-09-08"]
-    assert (withdrawal.direction, withdrawal.category) == ("income", "收入")
+    assert (withdrawal.direction, withdrawal.category) == ("neutral", "转账")
+    assert withdrawal.title == "支付宝余额提现"
     # 退款优先级最高：income/退款
     refund = rows["2026-09-17"]
     assert (refund.direction, refund.category) == ("income", "退款")
@@ -299,6 +300,101 @@ def test_repair_legacy_boc_self_transfer_income(repo) -> None:
     assert repair_legacy_self_transfers(repo) == 0
 
 
+def test_repair_legacy_wallet_withdrawal_income(repo) -> None:
+    """历史修复：支付宝/微信钱包提现回卡的旧 income 行改判 neutral/转账（保留摘要）。"""
+    import shutil
+
+    from app.self_transfer import repair_legacy_self_transfers
+
+    uploads = config.uploads_dir()
+    shutil.copy(BOC_PDF, uploads / "boc_statement.pdf")
+
+    def insert_txn(connection, import_id: int, row_no: int, merchant: str,
+                   title: str, type_text: str, payload: dict | None = None) -> int:
+        raw_id = connection.execute(
+            "INSERT INTO raw_transactions (import_id, source, source_row_no, raw_payload, created_at) "
+            "VALUES (?, 'boc', ?, ?, 'x')",
+            (
+                import_id,
+                row_no,
+                json.dumps(payload or {"fields": {"type": type_text}}, ensure_ascii=False),
+            ),
+        ).lastrowid
+        return connection.execute(
+            "INSERT INTO transactions (raw_id, import_id, occurred_at, occurred_ts, "
+            "occurred_date, amount_cent, direction, merchant, title, source, category, "
+            "created_at, updated_at) "
+            "VALUES (?, ?, '2026-09-08T18:00:00+08:00', 1788861600, '2026-09-08', 134056, "
+            "'income', ?, ?, 'boc', '收入', 'x', 'x')",
+            (raw_id, import_id, merchant, title),
+        ).lastrowid
+
+    with repo.transaction() as connection:
+        import_id = connection.execute(
+            "INSERT INTO imports (channel, file_name, file_hash, status, created_at) "
+            "VALUES ('file', 'boc_statement.pdf', 'hash-boc-wallet', 'success', 'x')"
+        ).lastrowid
+        # ① 摘要带「提现」、对方是他名（不是持卡人姓名）：支付宝余额提现回卡
+        by_title = insert_txn(connection, import_id, 1, "示例本人", "支付宝余额提现", "网上快捷提现")
+        # ② 对方账户名就是钱包渠道本身：从支付宝转回银行卡
+        by_channel = insert_txn(connection, import_id, 2, "支付宝", "支付宝", "网上快捷支付")
+        # ③ 对照：工资仍是收入
+        salary = insert_txn(connection, import_id, 3, "示例公司", "工资", "跨行转账")
+
+    assert repair_legacy_self_transfers(repo) == 2
+    for txn_id, title in ((by_title, "支付宝余额提现"), (by_channel, "支付宝")):
+        fixed = repo.query_one(
+            "SELECT direction, category, title FROM transactions WHERE id = ?", (txn_id,)
+        )
+        assert fixed == {"direction": "neutral", "category": "转账", "title": title}
+    kept = repo.query_one("SELECT direction FROM transactions WHERE id = ?", (salary,))
+    assert kept["direction"] == "income"
+    details = [
+        row["detail"]
+        for row in repo.query("SELECT detail FROM merge_audits WHERE actor = 'system'")
+    ]
+    assert all("支付账户提现回卡" in detail for detail in details)
+    # 已落标，二次启动不再重复修复
+    assert repair_legacy_self_transfers(repo) == 0
+
+
+def test_repair_wallet_withdrawal_without_holder_name(repo, tmp_path: Path) -> None:
+    """推断不出持卡人姓名时，支付账户提现回卡仍能修；修完下一次启动再落标。"""
+    from app.self_transfer import REPAIR_FLAG, repair_legacy_self_transfers
+
+    uploads = tmp_path / "empty_uploads"
+    uploads.mkdir()
+    with repo.transaction() as connection:
+        import_id = connection.execute(
+            "INSERT INTO imports (channel, file_name, file_hash, status, created_at) "
+            "VALUES ('file', 'boc.pdf', 'hash-boc-wallet-noname', 'success', 'x')"
+        ).lastrowid
+        raw_id = connection.execute(
+            "INSERT INTO raw_transactions (import_id, source, source_row_no, raw_payload, created_at) "
+            "VALUES (?, 'boc', 1, ?, 'x')",
+            (import_id, json.dumps({"fields": {"type": "网上快捷提现"}}, ensure_ascii=False)),
+        ).lastrowid
+        txn_id = connection.execute(
+            "INSERT INTO transactions (raw_id, import_id, occurred_at, occurred_ts, "
+            "occurred_date, amount_cent, direction, merchant, title, source, category, "
+            "created_at, updated_at) "
+            "VALUES (?, ?, '2026-09-08T18:00:00+08:00', 1788861600, '2026-09-08', 134056, "
+            "'income', '示例本人', '支付宝余额提现', 'boc', '收入', 'x', 'x')",
+            (raw_id, import_id),
+        ).lastrowid
+
+    assert repair_legacy_self_transfers(repo, uploads_root=uploads) == 1
+    fixed = repo.query_one(
+        "SELECT direction, category FROM transactions WHERE id = ?", (txn_id,)
+    )
+    assert fixed == {"direction": "neutral", "category": "转账"}
+    # 持卡人姓名未推断出来：不落标（下次启动重试本人银行互转）
+    assert not bool(config.get_setting(REPAIR_FLAG, False))
+    # 已无待复查的中行收入行：下一次启动直接落标
+    assert repair_legacy_self_transfers(repo, uploads_root=uploads) == 0
+    assert bool(config.get_setting(REPAIR_FLAG, False))
+
+
 def test_repair_retries_when_holder_name_unknown(repo, tmp_path: Path) -> None:
     """识别不到持卡人姓名时不落一次性标记，补上 PDF 后下次启动仍能修复。"""
     import shutil
@@ -389,9 +485,29 @@ def test_boc_classify_direction_matches_parser_entry() -> None:
     assert classify_direction(
         "", "无卡支付", "示例丁", "示例丁", amount_raw="-500.00", bank_statement_symbol=True
     )[0] == "expense"
-    # 正数行即使对方是支付渠道也仍是收入（充值只对负数生效）
+    # 正数行 + 支付账户提现回卡：支付宝 / 微信钱包 ↔ 本人银行卡互转，不是收入 -> neutral/转账
     assert classify_direction(
         "", "网上快捷提现", "支付宝", "支付宝", amount_raw="1,340.56", bank_statement_symbol=True
+    )[:2] == ("neutral", "转账")
+    assert classify_direction(
+        "", "网上快捷提现", "支付宝余额提现", "示例本人",
+        amount_raw="1,340.56", bank_statement_symbol=True,
+    )[:2] == ("neutral", "转账")
+    for channel in ("支付宝", "财付通", "微信", "微信支付"):
+        assert classify_direction(
+            "", "网上快捷支付", channel, channel,
+            amount_raw="520.00", bank_statement_symbol=True,
+        )[:2] == ("neutral", "转账"), channel
+    # 对照：正数真实收入不受影响（工资 / 结息 / 带渠道前缀的真实商户）
+    assert classify_direction(
+        "", "跨行转账", "工资", "某公司", amount_raw="6,748.17", bank_statement_symbol=True
+    )[:2] == ("income", "收入")
+    assert classify_direction(
+        "", "结息", "利息", "中国银行", amount_raw="2.50", bank_statement_symbol=True
+    )[:2] == ("income", "收入")
+    assert classify_direction(
+        "", "网上快捷支付", "支付宝-示例地铁", "支付宝-示例地铁",
+        amount_raw="58.00", bank_statement_symbol=True,
     )[0] == "income"
     # 唯一例外：带「本人账户互转」标记的正数行 -> neutral/转账（不是收入）
     assert classify_direction(
@@ -835,10 +951,12 @@ def test_real_boc_sample_direction_totals() -> None:
         counts[row.direction] = counts.get(row.direction, 0) + 1
         sums[row.direction] = sums.get(row.direction, 0) + row.amount_cent
 
-    assert counts == {"income": 30, "expense": 109, "neutral": 40}, counts
-    assert sums["income"] == 9325415, sums
+    # 25/109/45 为 1951f12「本人账户互转正数转入改判 neutral」后的真实分布；
+    # 支付账户提现回卡规则不改变该样本（样本里的支付宝/财付通行均为负数）。
+    assert counts == {"income": 25, "expense": 109, "neutral": 45}, counts
+    assert sums["income"] == 8903559, sums
     assert sums["expense"] == 1765161, sums
-    assert sums["neutral"] == 7628196, sums
+    assert sums["neutral"] == 8050052, sums
     assert sum(sums.values()) == 18718772, sums
 
     # 本人账户互转 / 充值到渠道：金额最大的几笔必须是 neutral/转账
